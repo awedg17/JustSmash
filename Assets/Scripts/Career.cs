@@ -26,6 +26,17 @@ namespace JustSmash
         public int version = 1, slot, athlete, start, day, eventNumber, tier = -1, round, unlocked;
         public int skillPoints, stamina = 70, technique = 70;
         public int revision;
+        [NonSerialized] internal string v2Id;
+        public string slotName;
+        public CareerCalendar.SavedEdition[] seasonEditions;
+        public string pendingDeadlineId;
+        internal void RenameSlot(string name)
+        {
+            name = name?.Trim();
+            if (string.IsNullOrEmpty(name) || name.Length > 32 || name.Any(char.IsControl))
+                throw new ArgumentException("Nama slot harus 1–32 karakter tanpa karakter kontrol");
+            slotName = name;
+        }
         public List<Result> history = new List<Result>();
         public string matchSnapshot;
         public AvatarAppearance appearance = new AvatarAppearance();
@@ -46,10 +57,20 @@ namespace JustSmash
         }
         public int WorldPoints => TierPoints(2);
         public int Rank => TierRank(2);
+        internal void AdvanceDays(int count)
+        {
+            if (!string.IsNullOrEmpty(pendingDeadlineId))
+                throw new InvalidOperationException("Selesaikan batas pendaftaran di Beranda dahulu.");
+            while (count-- > 0 && string.IsNullOrEmpty(pendingDeadlineId))
+            {
+                day++;
+                pendingDeadlineId = seasonEditions?.FirstOrDefault(e => e.entryCloseDay == day)?.id;
+            }
+        }
         public void Register(int entry)
         {
             if (tier >= 0 || entry < 0 || entry > unlocked) throw new InvalidOperationException("Turnamen belum tersedia");
-            tier = entry; round = 0; eventNumber++; day++;
+            AdvanceDays(1); tier = entry; round = 0; eventNumber++;
         }
         public void CompleteMatch(string id, string json)
         {
@@ -67,14 +88,15 @@ namespace JustSmash
             if (finished)
             {
                 if (won && tier == unlocked && unlocked < Events.Length - 1) unlocked++;
-                tier = -1; round = 0; day += 2;
+                tier = -1; round = 0;
             }
-            else { round = 1; day++; }
+            else round = 1;
+            if (string.IsNullOrEmpty(pendingDeadlineId)) AdvanceDays(finished ? 2 : 1);
         }
         public void Train()
         {
             if (tier >= 0) throw new InvalidOperationException("Selesaikan turnamen dahulu");
-            day++; skillPoints += start == 1 ? 3 : 2;
+            AdvanceDays(1); skillPoints += start == 1 ? 3 : 2;
         }
         public void Upgrade(bool endurance)
         {
@@ -98,6 +120,17 @@ namespace JustSmash
                 || technique < 70 || technique > 100 || history == null || matchSnapshot?.Length > 8000000 || (!string.IsNullOrEmpty(matchSnapshot) && tier < 0))
                 throw new ArgumentException("Slot karier tidak valid");
             if (revision < 0) throw new ArgumentException("Revisi slot tidak valid");
+            if (!string.IsNullOrEmpty(slotName)) RenameSlot(slotName);
+            if (seasonEditions != null)
+            {
+                var editionIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var edition in seasonEditions)
+                    if (edition == null || string.IsNullOrEmpty(edition.id) || !editionIds.Add(edition.id) ||
+                        string.IsNullOrEmpty(edition.kind) || edition.startDay < 0 || edition.endDay < edition.startDay ||
+                        edition.entryCloseDay < -1 || edition.entryCloseDay >= edition.startDay ||
+                        edition.rulesetVersion != 1 || edition.rules != "Official15")
+                        throw new ArgumentException("Edisi karier tidak valid");
+            }
             if (!string.IsNullOrEmpty(matchSnapshot)) CourtPrototype.CareerSnapshotResult(matchSnapshot);
             if (appearance == null) appearance = new AvatarAppearance();
             appearance.Validate();
@@ -151,27 +184,28 @@ namespace JustSmash
             }
             catch (ArgumentException) { return false; }
         }
-        static int TryReadRevision(string path)
+        static int TryReadRevision(string path, bool wrapped)
         {
-            if (!File.Exists(path) || new FileInfo(path).Length > 16000000) return -1;
+            if (!File.Exists(path) || new FileInfo(path).Length > (wrapped ? 32000000 : 16000000)) return -1;
             try
             {
-                var value = JsonUtility.FromJson<Career>(File.ReadAllText(path));
+                string json = File.ReadAllText(path);
+                var value = wrapped ? JsonUtility.FromJson<ImportedSlot>(json)?.legacy : JsonUtility.FromJson<Career>(json);
                 return value != null && value.revision >= 0 ? value.revision : -1;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException) { return -1; }
         }
-        static int NextRevision(string path, int oldRevision, bool recovered)
+        static int NextRevision(string path, int oldRevision, bool recovered, bool wrapped = false)
         {
             string dir = Path.GetDirectoryName(path);
             string name = Path.GetFileName(path);
-            int highest = Math.Max(oldRevision, Math.Max(TryReadRevision(path), Math.Max(TryReadRevision(path + ".bak"), TryReadRevision(path + ".pending"))));
+            int highest = Math.Max(oldRevision, Math.Max(TryReadRevision(path, wrapped), Math.Max(TryReadRevision(path + ".bak", wrapped), TryReadRevision(path + ".pending", false))));
             int corruptCount = 0;
             if (Directory.Exists(dir))
                 foreach (string file in Directory.GetFiles(dir, name + ".corrupt-*"))
                 {
                     corruptCount++;
-                    highest = Math.Max(highest, TryReadRevision(file));
+                    highest = Math.Max(highest, TryReadRevision(file, wrapped));
                 }
             int next = checked(highest + 1);
             return recovered ? Math.Max(next, checked(oldRevision + 2 + corruptCount)) : next;
@@ -183,6 +217,189 @@ namespace JustSmash
             if (TryReadPending(path + ".pending", value, out _, out string snapshot)) value.matchSnapshot = snapshot;
             return value;
         }
+        [Serializable] sealed class ImportedSlot
+        {
+            public int version = 2;
+            public string id;
+            public Career legacy;
+        }
+
+        // ponytail: keep the original import as an immutable identity mapping and baseline.
+        public static string ImportLegacy(int slot)
+        {
+            string source = PathFor(slot);
+            string path = ImportPath(slot);
+            using var held = LockSlot(source);
+            if (File.Exists(path)) return ReadImport(path, slot).id;
+            var value = Load(slot) ?? throw new InvalidOperationException("Slot karier kosong");
+            var record = new ImportedSlot { id = Guid.NewGuid().ToString("N"), legacy = value };
+            value.Validate(slot);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            Write(path, record, null);
+            return record.id;
+        }
+
+        public static Career LoadImported(string id)
+        {
+            if (!Guid.TryParseExact(id, "N", out var guid) || id != guid.ToString("N"))
+                throw new ArgumentException("ID slot karier tidak valid", nameof(id));
+            return FindImport(id)?.legacy;
+        }
+
+        static ImportedSlot FindImport(string id) => ReadableImports().FirstOrDefault(record => record.id == id);
+
+        static IEnumerable<ImportedSlot> ReadableImports()
+        {
+            for (int slot = 1; slot <= 2; slot++)
+            {
+                string path = ImportPath(slot);
+                if (!File.Exists(path)) continue;
+                ImportedSlot record;
+                try { record = ReadImport(path, slot); }
+                catch (Exception e) when (e is ArgumentException || e is IOException || e is UnauthorizedAccessException)
+                {
+                    Debug.LogWarning($"[career] Impor slot {slot} tidak dapat dibaca: {e.GetType().Name}");
+                    continue;
+                }
+                yield return record;
+            }
+        }
+
+        public static string CreateV2(int athlete, int start) => CreateV2(athlete, start, new AvatarAppearance());
+
+        internal static string CreateV2(int athlete, int start, AvatarAppearance appearance)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            var value = new Career { slot = 1, athlete = athlete, start = start, revision = 1,
+                appearance = appearance, seasonEditions = CareerCalendar.InitialEditions(id) };
+            value.Validate(1);
+            string path = V2Path(id);
+            using var held = LockSlot(path);
+            if (File.Exists(path)) throw new IOException("ID slot sudah dipakai");
+            Write(path, new ImportedSlot { id = id, legacy = value }, null);
+            return id;
+        }
+
+        public static string[] ListV2()
+        {
+            string folder = Path.GetDirectoryName(V2Path(Guid.Empty.ToString("N")));
+            if (!Directory.Exists(folder)) return Array.Empty<string>();
+            var ids = new HashSet<string>(Directory.EnumerateFiles(folder, "*.json")
+                .Concat(Directory.EnumerateFiles(folder, "*.json.bak").Select(Path.GetFileNameWithoutExtension))
+                .Select(Path.GetFileNameWithoutExtension)
+                .Where(id => Guid.TryParseExact(id, "N", out var guid) && id == guid.ToString("N")), StringComparer.Ordinal);
+            foreach (var record in ReadableImports()) ids.Add(record.id);
+            return ids.Where(id => !File.Exists(V2Path(id) + ".deleted")).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        }
+
+        // ponytail: a durable marker removes the slot from play without a partial multi-file delete.
+        internal static void DeleteV2(Career value)
+        {
+            string path = V2Path(value.v2Id);
+            using var held = LockSlot(path);
+            var current = LoadV2(value.v2Id);
+            if (current.revision != value.revision)
+                throw new InvalidOperationException("Slot berubah di sesi lain. Buka ulang slot.");
+            Write(path + ".deleted", new ImportedSlot { id = value.v2Id }, null);
+        }
+
+        public static Career LoadV2(string id) => ReadV2(id, out _);
+
+        static Career ReadV2(string id, out bool recovered)
+        {
+            string path = V2Path(id);
+            recovered = false;
+            if (File.Exists(path + ".deleted")) throw new FileNotFoundException("Slot karier sudah dihapus", path);
+            ImportedSlot record;
+            if (!File.Exists(path) && File.Exists(path + ".bak"))
+            {
+                recovered = true;
+                record = ReadImport(path + ".bak");
+            }
+            else
+            {
+                try
+                {
+                    record = File.Exists(path) ? ReadImport(path) : FindImport(id) ?? throw new FileNotFoundException("Slot karier tidak ditemukan", path);
+                    if (record.id != id) throw new ArgumentException("ID slot tidak cocok dengan file");
+                }
+                catch (ArgumentException) when (File.Exists(path + ".bak"))
+                {
+                    recovered = true;
+                    record = ReadImport(path + ".bak");
+                }
+            }
+            if (record.id != id) throw new ArgumentException("ID slot tidak cocok dengan file");
+            var value = record.legacy;
+            value.v2Id = id;
+            if (TryReadPending(path + ".pending", value, out _, out string snapshot)) value.matchSnapshot = snapshot;
+            return value;
+        }
+
+        public static Career AdvanceV2Day(string id, Career committed)
+        {
+            if (committed == null || committed.v2Id != id) throw new ArgumentException("Data berasal dari slot lain", nameof(committed));
+            if (committed.seasonEditions == null || committed.seasonEditions.Length == 0 || committed.tier >= 0 ||
+                !string.IsNullOrEmpty(committed.pendingDeadlineId))
+                throw new InvalidOperationException("Selesaikan agenda karier sebelum melanjutkan tanggal.");
+            var candidate = JsonUtility.FromJson<Career>(JsonUtility.ToJson(committed));
+            candidate.v2Id = id;
+            candidate.AdvanceDays(1);
+            SaveV2(id, candidate);
+            return candidate;
+        }
+
+        public static Career SkipV2Deadline(string id, Career committed, string editionId)
+        {
+            if (committed == null || committed.v2Id != id) throw new ArgumentException("Data berasal dari slot lain", nameof(committed));
+            if (string.IsNullOrEmpty(editionId) || committed.pendingDeadlineId != editionId ||
+                committed.seasonEditions?.Any(e => e.id == editionId && e.entryCloseDay >= 0 && e.entryCloseDay <= committed.day) != true)
+                throw new InvalidOperationException("Batas pendaftaran tidak cocok dengan agenda aktif.");
+            var candidate = JsonUtility.FromJson<Career>(JsonUtility.ToJson(committed));
+            candidate.v2Id = id;
+            candidate.pendingDeadlineId = null;
+            SaveV2(id, candidate);
+            return candidate;
+        }
+
+        public static void SaveV2(string id, Career value)
+        {
+            string path = V2Path(id);
+            if (value == null || value.v2Id != id) throw new ArgumentException("Data berasal dari slot lain", nameof(value));
+            using var held = LockSlot(path);
+            var current = ReadV2(id, out bool recovered);
+            value.Validate(current.slot);
+            if (current.revision != value.revision)
+                throw new InvalidOperationException("Slot berubah di sesi lain. Buka ulang slot.");
+            if (TryReadPending(path + ".pending", current, out _, out _) && !value.history.Any(r => r.id == current.PendingMatchId))
+                throw new InvalidOperationException("Selesaikan simpan hasil laga dahulu.");
+            int previous = value.revision;
+            value.revision = NextRevision(path, previous, recovered, wrapped: true);
+            string backup = recovered ? path + ".corrupt-" + Guid.NewGuid().ToString("N") : path + ".bak";
+            try { Write(path, new ImportedSlot { id = id, legacy = value }, backup); }
+            catch { value.revision = previous; throw; }
+        }
+
+        static string V2Path(string id)
+        {
+            if (!Guid.TryParseExact(id, "N", out var guid) || id != guid.ToString("N"))
+                throw new ArgumentException("ID slot karier tidak valid", nameof(id));
+            return Path.Combine(LocalGameData.Root, "careers-v2", id + ".json");
+        }
+
+        static string ImportPath(int slot) => Path.Combine(LocalGameData.Root, "careers-v2", $"legacy-{slot}.json");
+
+        static ImportedSlot ReadImport(string path, int? slot = null)
+        {
+            if (new FileInfo(path).Length > 32000000) throw new ArgumentException("Slot terlalu besar");
+            var record = JsonUtility.FromJson<ImportedSlot>(File.ReadAllText(path));
+            if (record == null || record.version != 2 || record.legacy == null ||
+                !Guid.TryParseExact(record.id, "N", out var guid) || record.id != guid.ToString("N"))
+                throw new ArgumentException("Impor slot tidak valid");
+            record.legacy.Validate(slot ?? record.legacy.slot);
+            return record;
+        }
+
         static FileStream LockSlot(string path)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -197,9 +414,11 @@ namespace JustSmash
         }
         internal static string StageResult(Career value, string snapshot)
         {
-            string path = PathFor(value.slot);
+            string path = value.v2Id == null ? PathFor(value.slot) : V2Path(value.v2Id);
             using var held = LockSlot(path);
-            var current = CheckRevision(path, value, out _);
+            var current = value.v2Id == null ? CheckRevision(path, value, out _) : LoadV2(value.v2Id);
+            if (current != null && current.revision != value.revision)
+                throw new InvalidOperationException("Slot berubah di sesi lain. Buka ulang slot.");
             string result = CourtPrototype.CareerSnapshotResult(snapshot);
             if (current?.PendingMatchId == null || current.PendingMatchId != value.PendingMatchId || result == null)
                 throw new InvalidOperationException("Hasil karier belum final");
@@ -222,7 +441,7 @@ namespace JustSmash
             try { Write(path, value, recovered ? path + ".corrupt-" + Guid.NewGuid().ToString("N") : path + ".bak"); }
             catch { value.revision = oldRevision; throw; }
         }
-        static void Write(string path, Career value, string backup)
+        static void Write(string path, object value, string backup)
         {
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
