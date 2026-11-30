@@ -72,7 +72,7 @@ public class ApprovedControlsTests : PreferenceFixture
     }
     [UnityTest] public IEnumerator LoadingJoystickIsReadOnlyEvenWhenBackupIsOpen()
     {
-        string prefs = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", ".hermes", "local-game-data", "prefs"));
+        string prefs = System.IO.Path.Combine(DataDirectory, "prefs");
         string path = System.IO.Path.Combine(prefs, "joystickMode.txt");
         foreach (string saved in new[] { "Fixed", "Floating", "invalid", null })
         {

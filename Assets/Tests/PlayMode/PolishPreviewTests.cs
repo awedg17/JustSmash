@@ -123,7 +123,7 @@ public class PolishPreviewTests : PreferenceFixture
     }
     [Test] public void FixtureRestoresSnapshotsBackupsAndNestedFiles()
     {
-        string root = Path.GetFullPath(Path.Combine(Application.dataPath, "../.hermes/local-game-data"));
+        string root = DataDirectory;
         string path = Path.Combine(root, "polish-fixture-sentinel.json");
         Assert.That(File.Exists(path), Is.False);
         var nested = new PreferenceFixture();
@@ -132,9 +132,18 @@ public class PolishPreviewTests : PreferenceFixture
             File.WriteAllBytes(path, new byte[] { 1, 7, 9 });
             File.WriteAllBytes(path + ".bak", new byte[] { 4, 2 });
             nested.IsolatePreferences();
-            File.WriteAllText(path, "changed"); File.Delete(path + ".bak");
-            Directory.CreateDirectory(path + ".dir"); File.WriteAllText(path + ".dir/new", "temporary");
-            nested.RestorePreferences();
+            var store = System.Type.GetType("JustSmash.LocalGameData, Assembly-CSharp", true);
+            string nestedRoot = (string)store.GetProperty("Root").GetValue(null);
+            Assert.That(nestedRoot, Is.Not.EqualTo(root));
+            try
+            {
+                string nestedPath = Path.Combine(nestedRoot, Path.GetFileName(path));
+                File.WriteAllText(nestedPath, "changed");
+                Directory.CreateDirectory(nestedPath + ".dir"); File.WriteAllText(nestedPath + ".dir/new", "temporary");
+            }
+            finally { nested.RestorePreferences(); }
+            Assert.That(Directory.Exists(nestedRoot), Is.False);
+            Assert.That(store.GetProperty("Root").GetValue(null), Is.EqualTo(root));
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(new byte[] { 1, 7, 9 }), "Fixture protects prefs but destroys match snapshot bytes");
             Assert.That(File.ReadAllBytes(path + ".bak"), Is.EqualTo(new byte[] { 4, 2 }));
             Assert.That(Directory.Exists(path + ".dir"), Is.False, "Fixture leaks newly created directories");
