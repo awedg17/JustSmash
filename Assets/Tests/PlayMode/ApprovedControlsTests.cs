@@ -43,7 +43,7 @@ public class ApprovedControlsTests : PreferenceFixture
         type.GetMethod("BeginShot").Invoke(court,new object[]{"Clear"});
         Assert.That(type.GetMethod("ReleaseShot").Invoke(court,null),Is.EqualTo(true));
     }
-    [UnityTest] public IEnumerator GradeMeasuresIncomingTimingAndContactWithoutChangingFlight()
+    [UnityTest] public IEnumerator IncomingContactTimingChangesFlightWithoutChangingGradeWeights()
     {
         yield return Boot();
         var timing = type.GetProperty("LastTiming"); var contact = type.GetProperty("LastContact");
@@ -66,7 +66,10 @@ public class ApprovedControlsTests : PreferenceFixture
             else
             {
                 Assert.That(t, Is.LessThan(first), "Same height/reach must distinguish incoming contact timing");
-                Assert.That((Vector3)type.GetProperty("ShuttleVelocity").GetValue(court), Is.EqualTo(launched), "Grade must not rescue or penalize outgoing physics");
+                var current = (Vector3)type.GetProperty("ShuttleVelocity").GetValue(court);
+                Assert.That(current.x, Is.GreaterThan(launched.x), "Signed contact error must shift lateral flight");
+                Assert.That(current.z, Is.GreaterThan(launched.z), "Signed contact error must shift flight depth");
+                Assert.That((float)score.GetValue(court), Is.EqualTo(50f * (t + (float)contact.GetValue(court))).Within(.001f));
             }
         }
     }

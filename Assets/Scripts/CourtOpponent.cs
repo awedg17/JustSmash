@@ -95,6 +95,8 @@ namespace JustSmash
             Vector3 target = new Vector3(Mathf.Clamp(x + OpponentNoise() * profile.AimError, -2.35f, 2.35f), .04f, -z * EndSign);
             float distance = Vector2.Distance(new Vector2(shuttle.position.x, shuttle.position.z), new Vector2(target.x, target.z));
             float duration = shot == "Net" ? .82f + .04f * distance + Mathf.Max(0, 1.8f - height) * .18f : shot == "Smash" ? .8f : shot == "Drop" ? 1.15f : 1.65f;
+            target += ContactResponseProfile.Offset(shuttle.position - opponent.position, velocity,
+                shot == "Clear" || shot == "Smash" || shot == "Drop", -(int)EndSign, 70);
             velocity = LaunchVelocity(shuttle.position, target, duration);
             OpponentEnergy = Mathf.Max(0, OpponentEnergy - (shot == "Smash" ? BootDiagnostics.Current.smashCost : BootDiagnostics.Current.shotCost));
             BootDiagnostics.Log("AI", "return " + Difficulty + " " + shot);

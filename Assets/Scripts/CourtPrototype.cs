@@ -751,6 +751,8 @@ namespace JustSmash
 
             target.y = .04f;
             velocity = LaunchVelocity(shuttle.position, target, duration);
+            target += ContactResponseProfile.Offset(local, velocity, overhead, (int)EndSign,
+                careerMatchId != null && ActiveCareer != null ? ActiveCareer.technique : 70);
             Energy = Mathf.Max(0, Energy - (stroke == "Smash" ? BootDiagnostics.Current.smashCost : BootDiagnostics.Current.shotCost));
             lastHitter = 0; lastPlayer = 0; serviceFlight = false;
             MarkLanding();
