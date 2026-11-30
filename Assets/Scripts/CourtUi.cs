@@ -5,10 +5,10 @@ namespace JustSmash
 {
     public sealed partial class CourtPrototype
     {
-        enum GameScreen { Home, Setup, Playing, Training, Pause, Settings, Credits, Confirm, CareerSlots, CareerCreate, CareerSummary, CareerCalendar, CareerAthlete, CareerArchive, CareerAppearance }
+        enum GameScreen { Home, Setup, Playing, Training, Pause, Settings, Credits, Confirm, CareerSlots, CareerCreate, CareerSummary, CareerCalendar, CareerAthlete, CareerRanking, CareerArchive, CareerAppearance }
         GameScreen screen, settingsReturn, confirmReturn;
         string confirmAction, menuAction, menuNotice;
-        string MenuNotice => screen == GameScreen.Pause || screen == GameScreen.Settings || CareerMenu || careerMatchId != null ? menuNotice ?? "" : "";
+        string MenuNotice => screen == GameScreen.Pause || screen == GameScreen.Settings || CareerMenu || careerMatchId != null ? menuNotice ?? (Match != null && Match == failedSaveMatch ? failedSaveNotice : null) ?? "" : "";
         int menuFinger = -1;
         bool settingsCameraTab, cameraPreviewMode;
         Vector2 menuPoint, settingsScroll;
@@ -30,7 +30,7 @@ namespace JustSmash
         string[] UiActions => screen switch
         {
             GameScreen.Home => new[] { "Main", "Latihan", "Pengaturan", "Kredit", "Karier" },
-            GameScreen.CareerSlots or GameScreen.CareerCreate or GameScreen.CareerSummary or GameScreen.CareerCalendar or GameScreen.CareerAthlete or GameScreen.CareerArchive or GameScreen.CareerAppearance => CareerActions(),
+            GameScreen.CareerSlots or GameScreen.CareerCreate or GameScreen.CareerSummary or GameScreen.CareerCalendar or GameScreen.CareerAthlete or GameScreen.CareerRanking or GameScreen.CareerArchive or GameScreen.CareerAppearance => CareerActions(),
             GameScreen.Setup => new[] { "Easy", "Normal", "Hard", "Mulai", "Kembali", "Tunggal", "Ganda" },
             GameScreen.Pause => careerMatchId == null ? new[] { "Lanjut", "Pengaturan", "Simpan", "Muat", "Ulangi", "Menu" } :
                 CareerPauseAction is string action ? new[] { "Lanjut", "Pengaturan", "Simpan", action } : new[] { "Lanjut", "Pengaturan", "Simpan" },
@@ -137,6 +137,7 @@ namespace JustSmash
             ClearGameplayInput(); screen = next; menuNotice = null;
             Time.timeScale = next == GameScreen.Home || next == GameScreen.Setup ? 1 : 0;
             if (next == GameScreen.Home || next == GameScreen.Setup) StageMenu();
+            if (next == GameScreen.CareerSummary) PoseCareerHub();
         }
         void StageCameraPreview()
         {
@@ -162,16 +163,23 @@ namespace JustSmash
             if (CareerMenu)
             {
                 if (action == "Kembali") return new Rect(w - 208, 28, 168, 64);
-                if (action == "TabRingkasan" || action == "TabKalender" || action == "TabAtlet" || action == "TabArsip")
+                if (action == "TabRingkasan" || action == "TabKalender" || action == "TabAtlet" || action == "TabPeringkat")
                 {
                     int tab = action == "TabRingkasan" ? 0 : action == "TabKalender" ? 1 : action == "TabAtlet" ? 2 : 3;
-                    return new Rect(44 + tab * 168, 90, 158, 64);
+                    return new Rect(44, 112 + tab * 76, 158, 64);
                 }
-                if (screen == GameScreen.CareerSlots || screen == GameScreen.CareerCreate)
+                if (screen == GameScreen.CareerSlots)
+                    return new Rect(48, action == "Tambah slot" ? 476 : 212 + index * 78, 420, 64);
+                if (screen == GameScreen.CareerCreate)
                     return new Rect(48 + index / 5 * 452, 212 + index % 5 * 78, 420, 64);
                 int bodyIndex = index - 5; // 4 tabs + Kembali precede page actions
-                float colW = Mathf.Min(420, (w - 112) * .48f);
-                return new Rect(44 + bodyIndex / 4 * (colW + 24), 312 + bodyIndex % 4 * 76, colW, 64);
+                if (screen == GameScreen.CareerSummary)
+                {
+                    var panel = CareerHubPanel(w, h);
+                    return new Rect(panel.x + 14, panel.y + 196 + bodyIndex * 76, panel.width - 28, 64);
+                }
+                float colW = Mathf.Min(420, (w - 300) * .48f);
+                return new Rect(226 + bodyIndex / 4 * (colW + 24), 312 + bodyIndex % 4 * 76, colW, 64);
             }
             if (screen == GameScreen.Home && action == "Karier") return new Rect(w - 230, h - 104, 188, 64);
             if (screen == GameScreen.Home) return action == "Main" ? new Rect(46, 428, 354, 100)
@@ -226,7 +234,11 @@ namespace JustSmash
                 Rect rect = UiActionRect(action);
                 if (rect.width > 0 && rect.Contains(point))
                 {
-                    if (menuFinger == -1) { menuFinger = id; menuAction = action; }
+                    if (menuFinger == -1)
+                    {
+                        menuFinger = id; menuAction = action;
+                        careerSlotDragY = point.y; careerSlotDragStart = careerSlotOffset; careerSlotDragged = false;
+                    }
                     return true;
                 }
             }
@@ -248,7 +260,8 @@ namespace JustSmash
             if (id != menuFinger) return false;
             string action = menuAction;
             Rect rect = UiActionRect(action);
-            bool commit = rect.Contains(menuPoint);
+            bool commit = !careerSlotDragged && rect.Contains(menuPoint);
+            careerSlotDragged = false;
             int swatch = -1;
             if (commit)
             {
@@ -488,7 +501,7 @@ namespace JustSmash
                 || screen == GameScreen.Settings && (action == "TabUmum" && !settingsCameraTab || action == "TabKamera" && settingsCameraTab
                     || action == "PresetStandar" && CameraPreset == "Standar" || action == "PresetTinggi" && CameraPreset == "Tinggi" || action == "PresetDekat" && CameraPreset == "Dekat")
                 || CareerMenu && (action == "TabRingkasan" && screen == GameScreen.CareerSummary || action == "TabKalender" && screen == GameScreen.CareerCalendar
-                    || action == "TabAtlet" && screen == GameScreen.CareerAthlete || action == "TabArsip" && screen == GameScreen.CareerArchive);
+                    || action == "TabAtlet" && screen == GameScreen.CareerAthlete || action == "TabPeringkat" && (screen == GameScreen.CareerRanking || screen == GameScreen.CareerArchive));
             bool pressed = menuFinger != -1 && menuAction == action;
             bool primary = action == "Main" || action == "Mulai" || action == "Teruskan" || action == "Main lagi" || action == "Lanjut" || action == "Main laga" || action == "Lanjut laga";
             bool link = screen == GameScreen.Home && (action == "Pengaturan" || action == "Kredit") || Match != null && Match.Winner >= 0 && action == "Menu";

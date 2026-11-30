@@ -29,6 +29,25 @@ public class MatchFlowTests : PreferenceFixture
         Assert.That(type.GetMethod("ChallengeCall").Invoke(court, null), Is.EqualTo(false), "One review per point");
         LogAssert.NoUnexpectedReceived();
     }
+    [UnityTest] public IEnumerator ExhibitionAutosaveFailureStaysVisibleUntilRetrySucceeds()
+    {
+        LogAssert.Expect(LogType.Log, "[boot] config v1; scene=Boot");
+        yield return SceneManager.LoadSceneAsync("Boot"); yield return null;
+        var type = Type.GetType("JustSmash.CourtPrototype, Assembly-CSharp", true);
+        var court = UnityEngine.Object.FindFirstObjectByType(type);
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        string Notice() => (string)type.GetProperty("MenuNotice", hidden).GetValue(court);
+        type.GetMethod("BeginExhibition").Invoke(court, null);
+        string target = System.IO.Path.Combine(DataDirectory, "singles-v1.json");
+        System.IO.Directory.CreateDirectory(target + ".tmp");
+        type.GetMethod("OnApplicationPause", hidden).Invoke(court, new object[] { true });
+        Assert.That(Notice(), Does.Contain("berkas").IgnoreCase, "Pause hid the failed autosave");
+        Assert.That(System.IO.File.Exists(target), Is.False);
+        System.IO.Directory.Delete(target + ".tmp");
+        type.GetMethod("RunMenuAction").Invoke(court, new object[] { "Save" });
+        Assert.That(Notice(), Is.EqualTo("Pertandingan disimpan."));
+        Assert.That(System.IO.File.Exists(target), Is.True);
+    }
     [UnityTest] public IEnumerator MatchMenuProvidesSaveLoadReplayAndReadableTouchControls()
     {
         LogAssert.Expect(LogType.Log, "[boot] config v1; scene=Boot");

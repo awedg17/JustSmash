@@ -1503,6 +1503,40 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
         Assert.That((IList)LoadCareer().GetType().GetField("history").GetValue(LoadCareer()), Has.Count.EqualTo(1));
     }
+    [UnityTest, Category("Career")] public IEnumerator CareerV2ReloadsStagedFinalBeforeCommit()
+    {
+        yield return Boot();
+        var store = type.Assembly.GetType("JustSmash.CareerStore");
+        string id = (string)store.GetMethod("CreateV2").Invoke(null, new object[] { 0, 0 });
+        object Load() => store.GetMethod("LoadV2").Invoke(null, new object[] { id });
+        void Save(object value) => store.GetMethod("SaveV2").Invoke(null, new[] { id, value });
+        var slot = Load(); var model = slot.GetType();
+        model.GetMethod("Register").Invoke(slot, new object[] { 0 });
+        Save(slot);
+        Call("StartMatch");
+        type.GetProperty("ReplayMode").SetValue(court, 2);
+        var match = Get<object>("Match");
+        var mt = match.GetType();
+        mt.GetField("Games").SetValue(match, new[] { 1, 0 });
+        mt.GetField("GamePoints").SetValue(match, new[] { 15, 0 });
+        mt.GetField("Points").SetValue(match, new[] { 14, 0 });
+        mt.GetField("GameNumber").SetValue(match, 2);
+        type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 0 });
+        type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+        var stage = store.GetMethod("StageResult", BindingFlags.Static | BindingFlags.NonPublic);
+        string snapshot = (string)Call("CaptureMatch");
+        string result = (string)stage.Invoke(null, new[] { slot, snapshot });
+        var restored = Load();
+        Assert.That(model.GetField("matchSnapshot").GetValue(restored), Is.EqualTo(snapshot));
+        Assert.That((IList)model.GetField("history").GetValue(restored), Is.Empty);
+        var receipt = model.GetProperty("PendingMatchId").GetValue(restored);
+        model.GetMethod("CompleteMatch").Invoke(restored, new[] { receipt, result });
+        Save(restored);
+        restored = Load();
+        Assert.That(string.IsNullOrEmpty((string)model.GetField("matchSnapshot").GetValue(restored)), Is.True);
+        Assert.That((IList)model.GetField("history").GetValue(restored), Has.Count.EqualTo(1));
+    }
+
     [UnityTest, Category("Career")] public IEnumerator CareerBackgroundRetriesFinalSaveAndDistinguishesPendingVsCommitFailure()
     {
         yield return Boot();
@@ -1535,10 +1569,10 @@ public class MobileUiTests : PreferenceFixture
             Assert.That(((Rect)Call("UiActionRect", "Ulang simpan")).width, Is.GreaterThan(0));
             type.GetMethod("OnApplicationPause", Hidden).Invoke(court, new object[] { false });
         }
-        // Release .pending lock and trigger background pause again -> retries final save and succeeds once.
+        // Retry from the pause menu after the failed background save.
         System.IO.File.Delete(pendingPath);
-        Click("Lanjut");
-        type.GetMethod("OnApplicationPause", Hidden).Invoke(court, new object[] { true });
+        Click("Ulang simpan");
+        Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Does.Not.Contain("Hasil belum tersimpan"));
         Assert.That(type.GetProperty("CareerSaveStatus", Hidden).GetValue(court).ToString(), Is.EqualTo("Saved"));
         Assert.That((IList)LoadCareer().GetType().GetField("history").GetValue(LoadCareer()), Has.Count.EqualTo(1));
         Click("Lanjut"); Click("Ke kalender");
@@ -2160,6 +2194,160 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(Get<float>("CameraHeight"), Is.EqualTo(.5f).Within(.001f));
         Assert.That(Get<float>("CameraAngle"), Is.EqualTo(.5f).Within(.001f));
     }
+    [UnityTest] public IEnumerator CareerPickerImportsLegacyWithoutOverwritingOriginal()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Latihan atlet");
+        byte[] original = System.IO.File.ReadAllBytes(CareerSlotPath);
+        Click("Impor ke slot baru");
+        Click("Latihan atlet"); Click("Kembali");
+        yield return Boot();
+        Click("Karier"); Click("Slot 3");
+        var slot = Get<object>("ActiveCareer");
+        Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.EqualTo(2));
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath), Is.EqualTo(original));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerDeletesOnlyConfirmedImportedSlot()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        byte[] original = System.IO.File.ReadAllBytes(CareerSlotPath);
+        Click("Impor ke slot baru"); Click("Latihan atlet");
+        Click("Hapus slot");
+        var label = type.GetMethod("CareerLabel", Hidden);
+        Assert.That(label.Invoke(court, new object[] { "Konfirmasi hapus" }), Is.EqualTo("Hapus · Damar Putra"));
+        Click("Kembali"); Click("Latihan atlet");
+        Click("Hapus slot"); Click("Konfirmasi hapus");
+        yield return Boot();
+        Click("Karier");
+        Assert.That(((Rect)Call("UiActionRect", "Slot 3")).width, Is.Zero);
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath), Is.EqualTo(original));
+        Click("Slot 1");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+    }
+
+    [UnityTest] public IEnumerator CareerHubStopsAtDeadlineAndResumesFromSavedDay()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabRingkasan");
+        int Day() { var c = Get<object>("ActiveCareer"); return (int)c.GetType().GetField("day").GetValue(c); }
+        Click("Lanjutkan simulasi"); Click("Hentikan");
+        yield return new WaitForSecondsRealtime(.4f);
+        Assert.That(Day(), Is.Zero, "Stop before first tick must leave the date alone");
+        Click("Lanjutkan simulasi");
+        float limit = Time.realtimeSinceStartup + 5;
+        while (Day() == 0 && Time.realtimeSinceStartup < limit) yield return null;
+        Assert.That(Day(), Is.EqualTo(1));
+        yield return Boot(); Click("Karier"); Click("Slot 3"); Click("TabRingkasan");
+        Click("Lewati pendaftaran"); Assert.That(Day(), Is.EqualTo(1));
+        Click("Lanjutkan simulasi"); limit = Time.realtimeSinceStartup + 5;
+        while (Day() == 1 && Time.realtimeSinceStartup < limit) yield return null;
+        Click("Hentikan"); Assert.That(Day(), Is.EqualTo(2));
+    }
+
+    [UnityTest] public IEnumerator CareerRegistrationLeavesDeadlineReachableAfterReload()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("Open Kota");
+        yield return Boot();
+        Click("Karier"); Click("Slot 3"); Click("TabRingkasan"); Click("Lewati pendaftaran");
+        Click("Main laga");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerPersistsCustomSlotName()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet");
+        Click("Ubah nama slot");
+        type.GetField("careerSlotNameDraft", Hidden).SetValue(court, "  Musim pertama  ");
+        Click("Simpan nama");
+        yield return Boot();
+        Click("Karier");
+        var label = type.GetMethod("CareerLabel", Hidden);
+        Assert.That(label.Invoke(court, new object[] { "Slot 3" }), Is.EqualTo("Slot 3 · Musim pertama"));
+        Click("Slot 3");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerReopensGuidSlotWithOnlyBackup()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("Latihan atlet");
+        string folder = System.IO.Path.Combine(DataDirectory, "careers-v2");
+        string primary = System.IO.Directory.GetFiles(folder, "*.json").Single();
+        byte[] backup = System.IO.File.ReadAllBytes(primary + ".bak");
+        System.IO.File.Delete(primary);
+        yield return Boot();
+        Click("Karier"); Click("Slot 3");
+        var slot = Get<object>("ActiveCareer");
+        Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.Zero);
+        Assert.That(System.IO.File.Exists(primary), Is.False, "Opening the slot must not write");
+        Click("Latihan atlet");
+        Assert.That(System.IO.File.Exists(primary), Is.True);
+        Assert.That(System.IO.File.ReadAllBytes(primary + ".bak"), Is.EqualTo(backup));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerCreatesAndReopensIndependentGuidSlots()
+    {
+        yield return Boot();
+        Click("Karier");
+        Click("Tambah slot"); Click("Buat Atlet"); Click("Latihan atlet"); Click("Kembali");
+        Click("Tambah slot"); Click("Buat Atlet");
+        var slot = Get<object>("ActiveCareer");
+        Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.Zero);
+        yield return Boot();
+        Click("Karier"); Click("Slot 3");
+        slot = Get<object>("ActiveCareer");
+        var day = slot.GetType().GetField("day");
+        int thirdDay = (int)day.GetValue(slot);
+        Click("Kembali");
+        Assert.That(((Rect)Call("UiActionRect", "Slot 4")).width, Is.Zero);
+        var row = (Rect)Call("UiActionRect", "Slot 3");
+        type.GetMethod("PointerDown", Hidden).Invoke(court, new object[] { 1, row.center });
+        type.GetMethod("PointerMove", Hidden).Invoke(court, new object[] { 1, row.center - Vector2.up * 90 });
+        type.GetMethod("PointerUp", Hidden).Invoke(court, new object[] { 1 });
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSlots"), "Swipe must not open a slot");
+        Click("Slot 4");
+        Assert.That(new[] { thirdDay, (int)day.GetValue(Get<object>("ActiveCareer")) }, Is.EquivalentTo(new[] { 0, 1 }));
+        Assert.That(System.IO.File.Exists(CareerSlotPath), Is.False);
+    }
+
+    [UnityTest] public IEnumerator CareerRankingAndArchiveHaveSeparateRoutes()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("TabRingkasan");
+        Click("TabPeringkat");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerRanking"));
+        Click("Arsip");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive"));
+        Click("Kembali");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerRanking"));
+    }
+
+    [UnityTest] public IEnumerator CareerHubSeparatesNavAthleteAndNextAction()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("TabRingkasan");
+        Rect home = (Rect)Call("UiActionRect", "TabRingkasan");
+        Rect events = (Rect)Call("UiActionRect", "TabKalender");
+        Rect athlete = (Rect)Call("UiActionRect", "TabAtlet");
+        Rect ranking = (Rect)Call("UiActionRect", "TabPeringkat");
+        Rect next = (Rect)Call("UiActionRect", "Buka kalender");
+        foreach (var rect in new[] { events, athlete, ranking }) Assert.That(rect.x, Is.EqualTo(home.x));
+        Assert.That(events.yMin, Is.GreaterThan(home.yMax));
+        Assert.That(athlete.yMin, Is.GreaterThan(events.yMax));
+        Assert.That(ranking.yMin, Is.GreaterThan(athlete.yMax));
+        Assert.That(next.xMin, Is.GreaterThan(home.xMax + 96));
+        var player = (Transform)type.GetField("player", Hidden).GetValue(court);
+        var projected = Camera.main.WorldToViewportPoint(player.position + Vector3.up);
+        Assert.That(projected.z, Is.GreaterThan(0));
+        Assert.That(projected.x, Is.InRange(.34f, .58f));
+        Click("Buka kalender");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+    }
+
     [UnityTest] public IEnumerator CareerFullPagesAndAppearanceSwatchesPersistAcrossScreens()
     {
         yield return Boot();
@@ -2171,7 +2359,7 @@ public class MobileUiTests : PreferenceFixture
         Click("Latihan atlet"); Click("Latihan atlet"); Click("Latihan atlet");
         Click("Tambah teknik");
         Assert.That((int)Get<object>("ActiveCareer").GetType().GetField("technique").GetValue(Get<object>("ActiveCareer")), Is.GreaterThan(0));
-        Click("TabArsip"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive"));
+        Click("TabPeringkat"); Click("Arsip"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive"));
         Click("TabKalender"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
 
         Click("Ubah Penampilan");
@@ -2281,7 +2469,7 @@ public class MobileUiTests : PreferenceFixture
         Assert.That((bool)type.GetField("careerResultSaved", Hidden).GetValue(court), Is.True);
         Click("Ke kalender");
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
-        Click("TabArsip");
+        Click("TabPeringkat"); Click("Arsip");
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive"));
         yield return Boot();
         Click("Karier"); Click("Slot 1");

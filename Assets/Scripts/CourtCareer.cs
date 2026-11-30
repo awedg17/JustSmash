@@ -13,6 +13,30 @@ namespace JustSmash
         string careerMatchId, careerOpponent, careerEvent;
         int careerSlot, careerAthlete, careerStart;
         bool careerResultSaved;
+        int careerSlotOffset;
+        bool careerSimulating;
+        float careerTickAt;
+        int careerTargetDay;
+        bool HasSeason => ActiveCareer?.seasonEditions?.Length > 0 && ActiveCareer.v2Id != null;
+        void TickCareerCalendar()
+        {
+            if (!careerSimulating) return;
+            if (screen != GameScreen.CareerSummary || !HasSeason) { careerSimulating = false; return; }
+            if (Time.unscaledTime < careerTickAt) return;
+            if (!CareerAction(() => ActiveCareer = CareerStore.AdvanceV2Day(ActiveCareer.v2Id, ActiveCareer)) ||
+                !string.IsNullOrEmpty(ActiveCareer.pendingDeadlineId) || ActiveCareer.tier >= 0 || ActiveCareer.day >= careerTargetDay)
+                careerSimulating = false;
+            careerTickAt = Time.unscaledTime + .25f;
+        }
+        string careerSlotNameDraft;
+        Career careerSlotDeleteTarget;
+        static string SlotDisplayName(Career slot) => string.IsNullOrEmpty(slot.slotName) ? slot.Name : slot.slotName;
+        readonly Dictionary<string, string> careerSlotNames = new Dictionary<string, string>();
+        int careerSlotDragStart;
+        float careerSlotDragY;
+        bool careerSlotDragged;
+        int MaxCareerSlotOffset => Mathf.Max(0, careerV2Ids.Length - 1);
+        string[] careerV2Ids = Array.Empty<string>();
         Career[] careerSlots;
         bool[] badCareerSlots;
         AvatarAppearance draftAppearance = new AvatarAppearance(), editedAppearance;
@@ -24,7 +48,7 @@ namespace JustSmash
         };
         bool CareerMenu => screen == GameScreen.CareerSlots || screen == GameScreen.CareerCreate
             || screen == GameScreen.CareerSummary || screen == GameScreen.CareerCalendar
-            || screen == GameScreen.CareerAthlete || screen == GameScreen.CareerArchive
+            || screen == GameScreen.CareerAthlete || screen == GameScreen.CareerRanking || screen == GameScreen.CareerArchive
             || screen == GameScreen.CareerAppearance;
         static int AppearanceSwatchCount(string action) => action switch
         {
@@ -71,6 +95,18 @@ namespace JustSmash
             }
             PoseCareerPreview();
         }
+        static Rect CareerHubPanel(float w, float h) => new Rect(w * .60f, 108, w * .40f - 44, h - 152);
+
+        void PoseCareerHub()
+        {
+            SetShuttleVisible(false);
+            player.SetPositionAndRotation(new Vector3(0, 0, -4.7f), Quaternion.Euler(0, 180, 0));
+            playerVisual.ApplyAppearance(ActiveCareer.appearance);
+            playerVisual.Present("Menu", 1, Vector3.zero, Vector3.zero, 0, 0);
+            view.fieldOfView = 39;
+            view.transform.SetPositionAndRotation(player.position + new Vector3(0, 1.05f, -4.3f), Quaternion.identity);
+        }
+
         void PoseCareerPreview()
         {
             player.SetPositionAndRotation(new Vector3(1.1f, 0, -4.7f), Quaternion.Euler(0, previewBack ? 0 : 180, 0));
@@ -113,6 +149,7 @@ namespace JustSmash
         }
         void OpenCareerSlots()
         {
+            careerSlotNames.Clear();
             ActiveCareer = null; careerSlots = new Career[2]; badCareerSlots = new bool[2];
             OpenUi(GameScreen.CareerSlots);
             string firstNotice = null;
@@ -125,6 +162,12 @@ namespace JustSmash
                     firstNotice ??= menuNotice;
                 }
             }
+            if (!CareerAction(() => careerV2Ids = CareerStore.ListV2()))
+            {
+                careerV2Ids = Array.Empty<string>();
+                firstNotice ??= menuNotice;
+            }
+            careerSlotOffset = Mathf.Clamp(careerSlotOffset, 0, MaxCareerSlotOffset);
             menuNotice = firstNotice;
         }
         bool CareerAction(Action action)
@@ -140,7 +183,11 @@ namespace JustSmash
         void ChangeCareer(Action<Career> apply)
         {
             var next = JsonUtility.FromJson<Career>(JsonUtility.ToJson(ActiveCareer));
-            apply(next); CareerStore.Save(next); ActiveCareer = next;
+            next.v2Id = ActiveCareer.v2Id;
+            apply(next);
+            if (next.v2Id == null) CareerStore.Save(next);
+            else CareerStore.SaveV2(next.v2Id, next);
+            ActiveCareer = next;
         }
         void StartCareerMatch(bool resume)
         {
@@ -171,6 +218,7 @@ namespace JustSmash
                 return;
             }
             careerResultSaved = true;
+            failedSaveMatch = null; failedSaveNotice = null;
             CareerSaveStatus = CareerSaveState.Saved;
         }
         void LeaveCareerMatch()
@@ -183,14 +231,31 @@ namespace JustSmash
         }
         string[] CareerActions()
         {
-            if (screen == GameScreen.CareerSlots) return new[] { "Slot 1", "Slot 2", "Kembali" };
+            if (screen == GameScreen.CareerSlots)
+            {
+                var slots = new List<string>();
+                int first = careerSlotOffset;
+                for (int i = first; i < Mathf.Min(first + 3, careerV2Ids.Length + 2); i++) slots.Add($"Slot {i + 1}");
+                slots.Add("Tambah slot");
+                slots.Add("Kembali");
+                return slots.ToArray();
+            }
             if (screen == GameScreen.CareerAppearance) return AppearanceActions;
+            if (careerSlotDeleteTarget != null) return new[] { "TabRingkasan", "TabKalender", "TabAtlet", "TabPeringkat", "Kembali", "Konfirmasi hapus" };
+            if (careerSlotNameDraft != null) return new[] { "TabRingkasan", "TabKalender", "TabAtlet", "TabPeringkat", "Kembali", "Simpan nama" };
             if (screen == GameScreen.CareerCreate) return new[] { "Atlet", "Titik awal", "Ubah Penampilan", "Buat Atlet", "Kembali" };
-            var actions = new List<string> { "TabRingkasan", "TabKalender", "TabAtlet", "TabArsip", "Kembali" };
+            var actions = new List<string> { "TabRingkasan", "TabKalender", "TabAtlet", "TabPeringkat", "Kembali" };
             if (screen == GameScreen.CareerArchive) return actions.ToArray();
+            if (screen == GameScreen.CareerRanking) { actions.Add("Arsip"); return actions.ToArray(); }
             if (screen == GameScreen.CareerSummary)
             {
-                if (ActiveCareer.tier >= 0) actions.Add(string.IsNullOrEmpty(ActiveCareer.matchSnapshot) ? "Main laga" : "Lanjut laga");
+                if (HasSeason && !string.IsNullOrEmpty(ActiveCareer.pendingDeadlineId)) actions.Add("Lewati pendaftaran");
+                else if (ActiveCareer.tier >= 0) actions.Add(string.IsNullOrEmpty(ActiveCareer.matchSnapshot) ? "Main laga" : "Lanjut laga");
+                else if (HasSeason)
+                {
+                    actions.Add(careerSimulating ? "Hentikan" : string.IsNullOrEmpty(ActiveCareer.pendingDeadlineId) ? "Lanjutkan simulasi" : "Lewati pendaftaran");
+                    return actions.ToArray();
+                }
                 else actions.Add("Buka kalender");
                 actions.Add("Ubah Penampilan");
                 return actions.ToArray();
@@ -210,15 +275,72 @@ namespace JustSmash
                 actions.Add("Latihan atlet");
                 if (ActiveCareer.skillPoints >= 3 && ActiveCareer.stamina < 100) actions.Add("Tambah stamina");
             }
-            actions.Add("Ubah Penampilan"); actions.Add("Arsip"); return actions.ToArray();
+            actions.Add("Ubah Penampilan"); actions.Add("Arsip");
+            if (ActiveCareer.v2Id == null) actions.Add("Impor ke slot baru");
+            else { actions.Add("Ubah nama slot"); actions.Add("Hapus slot"); }
+            return actions.ToArray();
         }
         void ActOnCareer(string action)
         {
+            if (careerSimulating) { careerSimulating = false; if (action == "Hentikan" || action == "Kembali") return; }
+            if (HasSeason && screen == GameScreen.CareerSummary)
+            {
+                if (action == "Lewati pendaftaran")
+                { CareerAction(() => ActiveCareer = CareerStore.SkipV2Deadline(ActiveCareer.v2Id, ActiveCareer, ActiveCareer.pendingDeadlineId)); return; }
+                if (action == "Lanjutkan simulasi" && ActiveCareer.tier < 0 && string.IsNullOrEmpty(ActiveCareer.pendingDeadlineId))
+                {
+                    careerTargetDay = ActiveCareer.day + 7;
+                    foreach (var e in ActiveCareer.seasonEditions)
+                        if (e.entryCloseDay > ActiveCareer.day) careerTargetDay = Mathf.Min(careerTargetDay, e.entryCloseDay);
+                    careerTickAt = Time.unscaledTime + .25f; careerSimulating = true; menuNotice = null; return;
+                }
+            }
             if (screen == GameScreen.CareerAppearance) { EditAppearance(action); return; }
+            if (careerSlotDeleteTarget != null)
+            {
+                if (action == "Konfirmasi hapus")
+                {
+                    if (CareerAction(() => CareerStore.DeleteV2(careerSlotDeleteTarget)))
+                    {
+                        careerSlotDeleteTarget = null;
+                        OpenCareerSlots();
+                    }
+                    return;
+                }
+                careerSlotDeleteTarget = null;
+                if (action == "Kembali") { menuNotice = null; return; }
+            }
+            if (action == "Hapus slot" && ActiveCareer?.v2Id != null)
+            {
+                careerSlotDeleteTarget = ActiveCareer;
+                return;
+            }
+            if (careerSlotNameDraft != null)
+            {
+                if (action == "Simpan nama")
+                {
+                    if (CareerAction(() => ChangeCareer(next => next.RenameSlot(careerSlotNameDraft)))) careerSlotNameDraft = null;
+                    return;
+                }
+                careerSlotNameDraft = null;
+                if (action == "Kembali") { menuNotice = null; return; }
+            }
+            if (action == "Ubah nama slot" && ActiveCareer?.v2Id != null)
+            {
+                careerSlotNameDraft = string.IsNullOrEmpty(ActiveCareer.slotName) ? ActiveCareer.Name : ActiveCareer.slotName;
+                return;
+            }
             if (action == "TabRingkasan") { OpenUi(GameScreen.CareerSummary); return; }
             if (action == "TabKalender" || action == "Buka kalender") { OpenUi(GameScreen.CareerCalendar); return; }
             if (action == "TabAtlet") { OpenUi(GameScreen.CareerAthlete); return; }
-            if (action == "TabArsip" || action == "Arsip") { OpenUi(GameScreen.CareerArchive); return; }
+            if (action == "TabPeringkat") { OpenUi(GameScreen.CareerRanking); return; }
+            if (action == "Arsip") { OpenUi(GameScreen.CareerArchive); return; }
+            if (action == "Impor ke slot baru")
+            {
+                if (ActiveCareer != null && ActiveCareer.v2Id == null)
+                    CareerAction(() => ActiveCareer = CareerStore.LoadV2(CareerStore.ImportLegacy(ActiveCareer.slot)));
+                return;
+            }
             if (action == "Ubah Penampilan")
             {
                 appearanceReturn = screen; editedAppearance = (ActiveCareer?.appearance ?? draftAppearance).Copy(); previewBack = false; previewCloseUp = false;
@@ -227,13 +349,22 @@ namespace JustSmash
             if (action == "Kembali")
             {
                 if (screen == GameScreen.CareerSlots) OpenUi(GameScreen.Home);
-                else if (screen == GameScreen.CareerArchive || screen == GameScreen.CareerSummary || screen == GameScreen.CareerAthlete) OpenUi(GameScreen.CareerCalendar);
+                else if (screen == GameScreen.CareerArchive) OpenUi(GameScreen.CareerRanking);
+                else if (screen == GameScreen.CareerRanking || screen == GameScreen.CareerAthlete) OpenUi(GameScreen.CareerSummary);
+                else if (screen == GameScreen.CareerSummary) OpenUi(GameScreen.CareerCalendar);
                 else OpenCareerSlots();
                 return;
             }
             if (screen == GameScreen.CareerSlots)
             {
-                careerSlot = action == "Slot 1" ? 1 : 2;
+                careerAthlete = careerStart = 0; draftAppearance = new AvatarAppearance();
+                if (action == "Tambah slot") { careerSlot = 0; OpenUi(GameScreen.CareerCreate); return; }
+                if (!int.TryParse(action.Substring(5), out careerSlot)) return;
+                if (careerSlot >= 3)
+                {
+                    if (CareerAction(() => ActiveCareer = CareerStore.LoadV2(careerV2Ids[careerSlot - 3]))) OpenUi(GameScreen.CareerCalendar);
+                    return;
+                }
                 if (badCareerSlots[careerSlot - 1]) { OpenCareerSlots(); return; }
                 ActiveCareer = careerSlots[careerSlot - 1]; careerAthlete = careerStart = 0; draftAppearance = new AvatarAppearance();
                 OpenUi(ActiveCareer == null ? GameScreen.CareerCreate : GameScreen.CareerCalendar); return;
@@ -244,6 +375,11 @@ namespace JustSmash
                 else if (action == "Titik awal") careerStart = (careerStart + 1) % Career.Starts.Length;
                 else if (action == "Buat Atlet" && CareerAction(() =>
                 {
+                    if (careerSlot == 0)
+                    {
+                        ActiveCareer = CareerStore.LoadV2(CareerStore.CreateV2(careerAthlete, careerStart, draftAppearance.Copy()));
+                        return;
+                    }
                     var next = new Career { slot = careerSlot, athlete = careerAthlete, start = careerStart, appearance = draftAppearance.Copy() };
                     CareerStore.Save(next); ActiveCareer = next;
                 })) OpenUi(GameScreen.CareerCalendar);
@@ -263,10 +399,11 @@ namespace JustSmash
         }
         string CareerLabel(string action)
         {
-            if (action == "TabRingkasan") return "Ringkasan";
-            if (action == "TabKalender") return "Kalender";
+            if (action == "Konfirmasi hapus" && careerSlotDeleteTarget != null) return "Hapus · " + SlotDisplayName(careerSlotDeleteTarget);
+            if (action == "TabRingkasan") return "Beranda";
+            if (action == "TabKalender") return "Turnamen";
             if (action == "TabAtlet") return "Atlet";
-            if (action == "TabArsip") return "Arsip";
+            if (action == "TabPeringkat") return "Peringkat";
             if (screen == GameScreen.CareerAppearance)
             {
                 var a = editedAppearance;
@@ -289,6 +426,23 @@ namespace JustSmash
             }
             if (screen == GameScreen.CareerSlots && action.StartsWith("Slot ", StringComparison.Ordinal))
             {
+                if (action != "Slot 1" && action != "Slot 2")
+                {
+                    if (!int.TryParse(action.Substring(5), out int number)) return action;
+                    string id = careerV2Ids[number - 3];
+                    if (!careerSlotNames.TryGetValue(id, out string name))
+                    {
+                        try
+                        {
+                            var slot = CareerStore.LoadV2(id);
+                            name = string.IsNullOrEmpty(slot.slotName) ? slot.Name : slot.slotName;
+                        }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+                        { name = "Gagal dibaca"; }
+                        careerSlotNames[id] = name;
+                    }
+                    return action + " · " + name;
+                }
                 int index = action == "Slot 1" ? 0 : 1;
                 return action + " · " + (badCareerSlots[index] ? "Gagal dibaca" : careerSlots[index]?.Name ?? "Kosong");
             }
@@ -327,37 +481,67 @@ namespace JustSmash
                 return;
             }
             float pw = w - 48;
-            PanelUi(new Rect(24, 24, pw, h - 48));
+            PanelUi(new Rect(24, 24, pw, screen == GameScreen.CareerSummary ? 72 : h - 48));
             string title = screen == GameScreen.CareerSlots ? "Karier Tunggal"
                 : screen == GameScreen.CareerCreate ? "Buat atlet"
                 : screen == GameScreen.CareerSummary ? $"{ActiveCareer?.Name} · Ringkasan"
                 : screen == GameScreen.CareerAthlete ? $"{ActiveCareer?.Name} · Atlet"
+                : screen == GameScreen.CareerRanking ? $"{ActiveCareer?.Name} · Peringkat"
                 : screen == GameScreen.CareerArchive ? $"{ActiveCareer?.Name} · Arsip"
                 : $"{ActiveCareer?.Name} · Kalender";
             GUI.Label(new Rect(44, 34, pw - 240, 56), title, titleStyle);
             if (ActiveCareer == null) return;
             var c = ActiveCareer;
+            if (careerSlotDeleteTarget != null)
+            {
+                GUI.Label(new Rect(226, 140, w - 270, 44), "Hapus slot: " + SlotDisplayName(careerSlotDeleteTarget) + "?", bodyStyle);
+                return;
+            }
+            if (careerSlotNameDraft != null)
+            {
+                GUI.Label(new Rect(226, 140, 420, 40), "Nama slot", bodyStyle);
+                careerSlotNameDraft = GUI.TextField(new Rect(226, 190, 420, 56), careerSlotNameDraft, 32);
+                return;
+            }
             string nextObjective = c.tier >= 0
                 ? $"Laga berikutnya: {c.Event} · {(c.round == 0 ? "Semifinal" : "Final")} vs {c.Opponent} — Tekan {(string.IsNullOrEmpty(c.matchSnapshot) ? "MAIN LAGA" : "LANJUT LAGA")}"
                 : $"Belum terdaftar · Pilih {Career.Events[c.unlocked]} di Kalender untuk bertanding atau Latihan atlet";
-            GUI.Label(new Rect(44, 160, pw - 48, 34), CareerRankingLabel, smallStyle);
-            FillUi(new Rect(44, 200, pw - 48, 92), new Color(.04f, .16f, .44f, .88f));
-            GUI.Label(new Rect(58, 208, pw - 76, 36), nextObjective, bodyStyle);
-            GUI.Label(new Rect(58, 250, pw - 76, 34), $"{Career.Starts[c.start]}  ·  Stamina {c.stamina}  ·  Teknik {c.technique}  ·  Poin latihan {c.skillPoints}  ·  {CareerRequirementLabel}", smallStyle);
             if (screen == GameScreen.CareerSummary)
             {
-                float infoX = 44 + Mathf.Min(420, (pw - 64) * .48f) + 24, infoW = pw - infoX - 24;
-                GUI.Label(new Rect(infoX, 312, infoW, 34), "RIWAYAT TERBARU", bodyStyle);
-                if (c.history.Count == 0) GUI.Label(new Rect(infoX, 354, infoW, 36), "Belum ada pertandingan selesai.", smallStyle);
-                for (int i = 0; i < Mathf.Min(5, c.history.Count); i++)
+                if (HasSeason && (c.tier < 0 || !string.IsNullOrEmpty(c.pendingDeadlineId)))
                 {
-                    var r = c.history[c.history.Count - 1 - i];
-                    GUI.Label(new Rect(infoX, 354 + i * 40, infoW, 36), $"Hari {r.day + 1} · {Career.Events[r.tier]} {(r.round == 0 ? "SF" : "F")} · {(r.winner == 0 ? "Menang" : "Kalah")} {r.games[0]}:{r.games[1]} · +{r.rankingPoints} poin", smallStyle);
+                    var locale = System.Globalization.CultureInfo.GetCultureInfo("id-ID");
+                    string date = CareerCalendar.Epoch.AddDays(c.day).ToString("d MMMM yyyy", locale);
+                    var pending = Array.Find(c.seasonEditions, e => e.id == c.pendingDeadlineId);
+                    nextObjective = date + "\n" + (pending != null ? "Batas pendaftaran · " + pending.kind : careerSimulating
+                        ? "Simulasi sampai " + CareerCalendar.Epoch.AddDays(careerTargetDay).ToString("d MMMM", locale) : "Lanjut ke agenda berikutnya");
                 }
+                var panel = CareerHubPanel(w, h);
+                PanelUi(new Rect(24, 108, 194, 310));
+                PanelUi(panel);
+                GUI.Label(new Rect(panel.x + 14, panel.y + 12, panel.width - 28, 34), CareerRankingLabel, smallStyle);
+                var objective = new GUIStyle(bodyStyle) { wordWrap = true };
+                GUI.Label(new Rect(panel.x + 14, panel.y + 56, panel.width - 28, 126), nextObjective, objective);
+                return;
             }
-            else if (screen == GameScreen.CareerAthlete)
+            if (screen == GameScreen.CareerRanking)
             {
-                float infoX = 44 + Mathf.Min(420, (pw - 64) * .48f) + 24, infoW = pw - infoX - 24;
+                string[] names = { "Kota", "Nasional", "Dunia" };
+                for (int i = 0; i < names.Length; i++)
+                {
+                    int rank = c.TierRank(i);
+                    string label = rank > 0 ? $"#{rank} · {c.TierPoints(i)} poin" : "Belum berperingkat";
+                    GUI.Label(new Rect(226, 132 + i * 52, w - 270, 38), $"{names[i]}: {label}", bodyStyle);
+                }
+                return;
+            }
+            GUI.Label(new Rect(226, 160, w - 270, 34), CareerRankingLabel, smallStyle);
+            FillUi(new Rect(226, 200, w - 270, 92), new Color(.04f, .16f, .44f, .88f));
+            GUI.Label(new Rect(240, 208, w - 298, 36), nextObjective, bodyStyle);
+            GUI.Label(new Rect(240, 250, w - 298, 34), $"{Career.Starts[c.start]}  ·  Stamina {c.stamina}  ·  Teknik {c.technique}  ·  Poin latihan {c.skillPoints}  ·  {CareerRequirementLabel}", smallStyle);
+            if (screen == GameScreen.CareerAthlete)
+            {
+                float infoX = 250 + Mathf.Min(420, (w - 300) * .48f), infoW = w - infoX - 44;
                 var a = c.appearance;
                 GUI.Label(new Rect(infoX, 312, infoW, 34), "PROFIL & PERALATAN", bodyStyle);
                 GUI.Label(new Rect(infoX, 354, infoW, 32), $"Asal: {Career.Starts[c.start]}", smallStyle);
@@ -368,11 +552,11 @@ namespace JustSmash
             }
             else if (screen == GameScreen.CareerArchive)
             {
-                if (c.history.Count == 0) GUI.Label(new Rect(44, 312, pw - 48, 36), "Belum ada riwayat turnamen.", bodyStyle);
+                if (c.history.Count == 0) GUI.Label(new Rect(226, 312, w - 270, 36), "Belum ada riwayat turnamen.", bodyStyle);
                 for (int i = 0; i < Mathf.Min(8, c.history.Count); i++)
                 {
                     var r = c.history[c.history.Count - 1 - i];
-                    GUI.Label(new Rect(44, 312 + i * 42, pw - 48, 38), $"Hari {r.day + 1}  ·  {Career.Events[r.tier]} ({(r.round == 0 ? "Semifinal" : "Final")})  ·  {(r.winner != 0 ? "Tersingkir" : r.round == 1 ? "Juara" : "Menang")} {r.games[0]}:{r.games[1]}  ·  +{r.rankingPoints} poin  ·  +{r.prize} hadiah", smallStyle);
+                    GUI.Label(new Rect(226, 312 + i * 42, w - 270, 38), $"Hari {r.day + 1}  ·  {Career.Events[r.tier]} ({(r.round == 0 ? "Semifinal" : "Final")})  ·  {(r.winner != 0 ? "Tersingkir" : r.round == 1 ? "Juara" : "Menang")} {r.games[0]}:{r.games[1]}  ·  +{r.rankingPoints} poin  ·  +{r.prize} hadiah", smallStyle);
                 }
             }
         }

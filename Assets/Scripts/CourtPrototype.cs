@@ -398,6 +398,7 @@ namespace JustSmash
         }
         void OnApplicationPause(bool paused)
         {
+            if (paused) careerSimulating = false;
             if (!paused) return; // Resume remains explicit; never advance behind an OS overlay.
             ClearGameplayInput();
             if (Match != null && (Match.Winner < 0 || (careerMatchId != null && !careerResultSaved))) RunMenuAction("Save");
@@ -750,9 +751,9 @@ namespace JustSmash
             duration = Mathf.Clamp(duration * Mathf.Lerp(1.08f, .92f, power), .2f, 3);
 
             target.y = .04f;
-            velocity = LaunchVelocity(shuttle.position, target, duration);
             target += ContactResponseProfile.Offset(local, velocity, overhead, (int)EndSign,
                 careerMatchId != null && ActiveCareer != null ? ActiveCareer.technique : 70);
+            velocity = LaunchVelocity(shuttle.position, target, duration);
             Energy = Mathf.Max(0, Energy - (stroke == "Smash" ? BootDiagnostics.Current.smashCost : BootDiagnostics.Current.shotCost));
             lastHitter = 0; lastPlayer = 0; serviceFlight = false;
             MarkLanding();
@@ -790,7 +791,7 @@ namespace JustSmash
         {
             uiScale = CanvasScale(Screen.safeArea.size);
             if (moveFinger == -1) stickCenter = DefaultStickCenter;
-            UpdateArena(); UpdateCourtAudio();
+            UpdateArena(); UpdateCourtAudio(); TickCareerCalendar();
             if (!replaying && Input.GetKeyDown(KeyCode.Escape)) HandleBack();
             bool wasReplaying = replaying;
             ReadInput();
@@ -1094,7 +1095,13 @@ namespace JustSmash
         }
         void PointerMove(int id, Vector2 point)
         {
-            menuPoint = point;
+            if (menuFinger == -1 || id == menuFinger) menuPoint = point;
+            if (screen == GameScreen.CareerSlots && id == menuFinger && menuAction?.StartsWith("Slot ", System.StringComparison.Ordinal) == true)
+            {
+                float drag = careerSlotDragY - point.y;
+                careerSlotDragged |= Mathf.Abs(drag) > 14;
+                if (careerSlotDragged) careerSlotOffset = Mathf.Clamp(careerSlotDragStart + Mathf.RoundToInt(drag / 78), 0, MaxCareerSlotOffset);
+            }
             RecordTouchMove(id, point);
             if (!GameplayInputEnabled) return;
             if (id == moveFinger)
@@ -1137,13 +1144,15 @@ namespace JustSmash
                 var point = (new Vector2(t.position.x, Screen.height - t.position.y) - UiOrigin) / uiScale;
                 if (t.phase == TouchPhase.Began) PointerDown(t.fingerId, point);
                 else if (t.phase == TouchPhase.Canceled) PointerCancel(t.fingerId);
-                else if (t.phase == TouchPhase.Ended) { if (t.fingerId == menuFinger) menuPoint = point; PointerUp(t.fingerId); }
+                else if (t.phase == TouchPhase.Ended) { if (t.fingerId == menuFinger) PointerMove(t.fingerId, point); PointerUp(t.fingerId); }
                 else PointerMove(t.fingerId, point);
                 if (wasReplaying && !replaying) return;
             }
             if (Input.touchCount == 0)
             {
                 var point = (new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) - UiOrigin) / uiScale;
+                if (screen == GameScreen.CareerSlots && menuFinger == -1 && new Rect(48, 212, 420, 220).Contains(point) && Input.mouseScrollDelta.y != 0)
+                    careerSlotOffset = Mathf.Clamp(careerSlotOffset - (int)Mathf.Sign(Input.mouseScrollDelta.y), 0, MaxCareerSlotOffset);
                 if (Input.GetMouseButtonDown(0)) PointerDown(-2, point);
                 if (Input.GetMouseButton(0)) PointerMove(-2, point);
                 if (Input.GetMouseButtonUp(0)) { PointerMove(-2, point); PointerUp(-2); }
@@ -1170,14 +1179,20 @@ namespace JustSmash
         }
         public Rect ReplayToolbarRect => new Rect(24, 342, 430, 56);
         public float ControlFontSize => 26;
+        SinglesMatch failedSaveMatch;
+        string failedSaveNotice;
         public void RunMenuAction(string action)
         {
             menuNotice = null;
+            bool saved = false;
             try
             {
                 switch (action)
                 {
-                    case "Save": SaveMatch(); if (careerMatchId == null || !ShowMatchResult || careerResultSaved) menuNotice = "Pertandingan disimpan."; break;
+                    case "Save":
+                        SaveMatch(); saved = careerMatchId == null || !ShowMatchResult || careerResultSaved;
+                        if (saved) menuNotice = "Pertandingan disimpan.";
+                        break;
                     case "Load": LoadMatch(); menuNotice = "Pertandingan dimuat."; break;
                     case "Replay": BeginReplay(); break;
                     case "Skip": SkipReplay(); break;
@@ -1189,6 +1204,11 @@ namespace JustSmash
             catch (System.UnauthorizedAccessException e) { feedback = "File access denied: " + e.Message; menuNotice = "Akses berkas ditolak. Periksa izin penyimpanan."; }
             catch (System.ArgumentException e) { feedback = "Invalid save: " + e.Message; menuNotice = action == "Load" ? "Data simpan tidak valid. Pertandingan tidak diubah." : "Aksi tidak valid."; }
             catch (System.InvalidOperationException e) { feedback = e.Message; menuNotice = action == "Save" && Match == null ? "Belum ada pertandingan untuk disimpan." : "Aksi tidak dapat dijalankan."; }
+            if (action == "Save")
+            {
+                failedSaveMatch = saved ? null : Match;
+                failedSaveNotice = saved ? null : menuNotice;
+            }
         }
         bool creditsOpen;
         string CreditsText => "JUST SMASH - exhibition build\n\nCharacter: NPC Casual Set 00 (c) Chepatack\nUnity Asset Store EULA - embedded distribution only, no redistribution\nRacket and room: Joseph SARDIN / BigSoundBank (CC0)\nApplause: Dorian CLAIR / BigSoundBank (CC0)\nOther SFX, court, athletes, shuttle: original project source\nEngine: Unity 6000.3\n\nOffline: no network, no analytics, no data collection.\nSaves stay on this device.\nDistribution: personal only - do not redistribute this APK.\n\nDisplay font: Anton / Vernon Adams.\n" + Resources.Load<TextAsset>("Fonts/Anton-OFL").text;
