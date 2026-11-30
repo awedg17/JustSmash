@@ -199,15 +199,20 @@ namespace JustSmash
             float height = BootDiagnostics.Current.netHeight;
             foreach (float x in new[] { -width, width }) Shape("NetPost", PrimitiveType.Cylinder, new Vector3(x, height * .5f, 0), new Vector3(.05f, height * .5f, .05f), white);
         }
+        GameObject courtsideTribunes;
+        Transform matchFixtures, arenaUmpire;
+
         void BuildAudience()
         {
             var material = new Material(SpriteShader) { name = "Tribune silhouettes" };
             arenaMaterials.Add(material);
             var audience = new GameObject("TribuneAudience").transform;
+            courtsideTribunes = new GameObject("CourtsideTribunes");
+            courtsideTribunes.transform.SetParent(audience, false);
             foreach (int side in new[] { -1, 1 })
             {
                 foreach (int end in new[] { -1, 1 })
-                    BuildAudienceSection(audience, material, new Vector3(side * 6.45f, 0, end * 4.6f), Vector3.back * side, Vector3.right * side);
+                    BuildAudienceSection(courtsideTribunes.transform, material, new Vector3(side * 6.45f, 0, end * 4.6f), Vector3.back * side, Vector3.right * side);
                 BuildAudienceSection(audience, material, new Vector3(side * 6.15f, 0, 12.8f), Vector3.right, Vector3.forward);
             }
         }
@@ -302,12 +307,13 @@ namespace JustSmash
             arenaMaterials.Add(paper);
             BuildAudience();
             BakeSeatedOfficial();
+            matchFixtures = new GameObject("MatchFixtures").transform;
             foreach (int side in new[] { -1, 1 })
             {
-                ArenaPart("ArenaBarrier", new Vector3(side * 4.7f, .38f, .7f), new Vector3(.15f, .76f, 17), ink);
+                ArenaPart("ArenaBarrier", new Vector3(side * 4.7f, .38f, .7f), new Vector3(.15f, .76f, 17), ink, matchFixtures);
                 foreach (float z in new[] { -4f, 1f, 6f })
                 {
-                    var sign = ArenaText("SidelineBrand", "JUST SMASH", new Vector3(side * 4.58f, .43f, z), .065f, Color.white);
+                    var sign = ArenaText("SidelineBrand", "JUST SMASH", new Vector3(side * 4.58f, .43f, z), .065f, Color.white, matchFixtures);
                     sign.transform.rotation = Quaternion.Euler(0, side < 0 ? -90 : 90, 0);
                 }
                 ArenaPart("HallWallLining", new Vector3(side * 9.78f, .72f, 0), new Vector3(.12f, 1.44f, 28), lining);
@@ -318,18 +324,20 @@ namespace JustSmash
                     ArenaPart("CeilingLamp", new Vector3(side * 4.5f, 7, -8 + i * 4), new Vector3(.30f, .08f, 1.4f), paper);
                 }
             }
-            var chair = new GameObject("UmpireChair").transform; chair.position = new Vector3(-4.05f, 0, 0);
+            var chair = new GameObject("UmpireChair").transform; chair.SetParent(matchFixtures, false); chair.position = new Vector3(-4.05f, 0, 0);
             ArenaPart("ChairSeat", new Vector3(0, 1.75f, 0), new Vector3(.7f, .12f, .65f), teal, chair);
             foreach (float x in new[] { -.28f, .28f }) foreach (float z in new[] { -.25f, .25f })
                 ArenaPart("ChairLeg", new Vector3(x, .88f, z), new Vector3(.07f, 1.76f, .07f), steel, chair);
             for (int i = 0; i < 5; i++) ArenaPart("ChairStep", new Vector3(-.32f, .22f + i * .3f, 0), new Vector3(.08f, .05f, .6f), steel, chair);
             ArenaPart("ChairBack", new Vector3(-.32f, 2.02f, 0), new Vector3(.08f, .5f, .65f), teal, chair);
             var umpire = RiggedPerson("Umpire", new Vector3(-4.05f, 1.4f, 0), 90);
+            arenaUmpire = umpire;
+            umpire.SetParent(matchFixtures, true);
             umpireArm = umpire.Find("Root/Hips/Spine/Spine1/RightShoulder/RightArm");
             umpireElbow = umpireArm.Find("RightForeArm");
             umpireArmRest = umpireArm.localRotation; umpireElbowRest = umpireElbow.localRotation;
-            ArenaPart("JudgeSeat", new Vector3(4, .37f, -.25f), new Vector3(.65f, .12f, .65f), teal);
-            SeatedPerson("ServiceJudge", new Vector3(4, 0, -.25f), -90);
+            ArenaPart("JudgeSeat", new Vector3(4, .37f, -.25f), new Vector3(.65f, .12f, .65f), teal, matchFixtures);
+            SeatedPerson("ServiceJudge", new Vector3(4, 0, -.25f), -90, matchFixtures);
             ArenaPart("ArenaScoreboard", new Vector3(0, 3.15f, 15.2f), new Vector3(7.8f, 3.4f, .14f), ink);
             arenaScore = ArenaText("ArenaScoreText", "JUST SMASH\nTUNGGAL PUTRA\n0     0", new Vector3(0, 3.15f, 15.10f), .12f, Color.white, GameObject.Find("ArenaScoreboard").transform);
             arenaScore.transform.localPosition = new Vector3(0, 0, -.6f); arenaScore.transform.localScale = new Vector3(1 / 7.8f, 1 / 3.4f, 1 / .14f);
@@ -337,13 +345,19 @@ namespace JustSmash
             ArenaText("VenueName", "GELANGGANG JUST SMASH", new Vector3(0, 5.5f, 15.80f), .21f, new Color(.65f, .76f, .76f));
             foreach (int side in new[] { -1, 1 })
             {
-                var bench = ArenaPart("PlayerBench", new Vector3(side * 4.1f, .38f, -6.7f), new Vector3(.5f, .12f, 1.6f), seats);
-                ArenaPart("KitBag", bench.position + new Vector3(0, .18f, .3f), new Vector3(.36f, .28f, .55f), ink);
+                var bench = ArenaPart("PlayerBench", new Vector3(side * 4.1f, .38f, -6.7f), new Vector3(.5f, .12f, 1.6f), seats, matchFixtures);
+                ArenaPart("KitBag", bench.position + new Vector3(0, .18f, .3f), new Vector3(.36f, .28f, .55f), ink, matchFixtures);
             }
         }
         void UpdateArena()
         {
             if (arenaScore == null) return;
+            bool trainingVenue = screen == GameScreen.Training ||
+                (MatchState == "Training" && (screen == GameScreen.Pause || screen == GameScreen.Settings ||
+                    screen == GameScreen.Credits || screen == GameScreen.Confirm));
+            bool matchVenue = !trainingVenue;
+            if (courtsideTribunes.activeSelf != matchVenue) courtsideTribunes.SetActive(matchVenue);
+            if (matchFixtures.gameObject.activeSelf != matchVenue) matchFixtures.gameObject.SetActive(matchVenue);
             int game = Match == null ? 0 : DisplayGameNumber;
             int p0 = Match == null ? 0 : DisplayPoints(0);
             int p1 = Match == null ? 0 : DisplayPoints(1);
@@ -360,7 +374,7 @@ namespace JustSmash
             umpireArm.localRotation = umpireArmRest; umpireElbow.localRotation = umpireElbowRest;
             if (cheer > 0)
             {
-                var official = umpireArm.root;
+                var official = arenaUmpire;
                 PointBone(umpireArm, umpireElbow, official.forward + official.right * .35f);
                 PointBone(umpireElbow, umpireElbow.Find("RightHand"), official.forward + official.up * .15f);
                 umpireArm.localRotation = Quaternion.Slerp(umpireArmRest, umpireArm.localRotation, cheer);

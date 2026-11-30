@@ -8,6 +8,40 @@ using UnityEngine.TestTools;
 public class ArenaAtmosphereTests : PreferenceFixture
 {
     [UnityTest]
+    public IEnumerator TrainingShowsOnlyFarTribuneAndExhibitionRestoresSidelines()
+    {
+        LogAssert.Expect(LogType.Log, "[boot] config v1; scene=Boot");
+        yield return SceneManager.LoadSceneAsync("Boot");
+        var type = System.Type.GetType("JustSmash.CourtPrototype, Assembly-CSharp", true);
+        var court = Object.FindFirstObjectByType(type);
+        var audience = GameObject.Find("TribuneAudience");
+        type.GetMethod("EnterTraining").Invoke(court, null);
+        yield return null;
+        var training = audience.GetComponentsInChildren<MeshRenderer>();
+        Assert.That(training.Length, Is.GreaterThan(0));
+        Assert.That(training.All(r => r.bounds.min.z > 10f), Is.True,
+            "Training should only show the far stand");
+        Assert.That(GameObject.Find("Umpire"), Is.Null);
+        Assert.That(GameObject.Find("SidelineBrand"), Is.Null);
+        Assert.That(GameObject.Find("KitBag"), Is.Null);
+
+        var back = type.GetMethod("HandleBack", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        back.Invoke(court, null);
+        yield return null;
+        Assert.That(GameObject.Find("Umpire"), Is.Null, "Pausing training must not restore match props");
+        back.Invoke(court, null);
+
+        type.GetMethod("BeginExhibition").Invoke(court, null);
+        yield return null;
+        var match = audience.GetComponentsInChildren<MeshRenderer>();
+        Assert.That(match.Any(r => r.bounds.min.x > 4.7f && r.bounds.min.z < 10f), Is.True);
+        Assert.That(match.Any(r => r.bounds.max.x < -4.7f && r.bounds.min.z < 10f), Is.True);
+        Assert.That(GameObject.Find("Umpire"), Is.Not.Null);
+        Assert.That(GameObject.Find("SidelineBrand"), Is.Not.Null);
+        Assert.That(GameObject.Find("KitBag").GetComponent<Collider>(), Is.Null);
+    }
+
+    [UnityTest]
     public IEnumerator IndoorFinishKeepsDecorationOutsidePlayWithoutExtraLights()
     {
         LogAssert.Expect(LogType.Log, "[boot] config v1; scene=Boot");
