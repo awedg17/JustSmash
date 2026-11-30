@@ -1,3 +1,7 @@
+## D-065 — APPROVED: rilis lokal terpadu revisi 2
+
+Spesifikasi aktif: [master revisi 2](../.hermes/plans/JustSmash_Integrated_Game_and_Career_Plan_2026-11-29.md). Career tunggal, Olimpiade dan Thomas Cup masuk target APK. Pertahankan Exhibition ganda. Susunan Career mengikuti referensi, bukan warna dan tipografinya. Latihan memakai tribun jauh; pertandingan memakai tribun dekat di beberapa sisi, wasit, papan sponsor, kursi atau meja dan tas dekorasi statis. Penerimaan badan/gerak mengikuti referensi revisi; ini tidak menyetujui kandidat smash tertahan. Tes HP tetap oleh pemilik. Keputusan scope bukan pernyataan fitur sudah selesai.
+
 ## D-064 — APPROVED: penyempitan scope oleh pemilik
 
 ### Polish terarah sebelum rilis — 2026-11-25

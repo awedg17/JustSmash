@@ -1,4 +1,6 @@
-# Scope aktif D-064
+# Riwayat scope D-064
+
+Scope rilis terkini: [[05_DECISION_REGISTER]] D-065 dan [master revisi 2](../.hermes/plans/JustSmash_Integrated_Game_and_Career_Plan_2026-11-29.md). Daftar di bawah mencatat keputusan sebelum revisi tersebut.
 
 Keputusan pemilik: [[05_DECISION_REGISTER]] D-064 mengalahkan antrean overhaul lama pada bagian yang bertentangan.
 
