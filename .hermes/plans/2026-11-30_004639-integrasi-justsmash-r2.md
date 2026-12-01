@@ -1,5 +1,7 @@
 # JustSmash: runbook implementasi revisi 2
 
+> Arsip R2. Untuk eksekusi gunakan [runbook R3](2026-11-30_JustSmash_R3_Runbook_Eksekusi.md), [koreksi R3](JustSmash_Correction_Plan_R3_2026-11-30.md) dan [master asli](JustSmash_Master_Asli_2026-11-29.md). Instruksi lama tentang tema, tribun, tes input native serta rilis tidak berlaku.
+
 **Tujuan:** kirim satu APK badminton offline landscape dengan pertandingan yang natural, kontrol nyaman pada HP kecil, dan Career tunggal yang dapat dimainkan dari event lokal sampai peringkat dunia #1 dan kompetisi tim nasional.
 
 ## Sumber kebenaran dan titik mulai
@@ -140,4 +142,4 @@ test ! -f builds/JustSmash-Mobile.apk || cp -p builds/JustSmash-Mobile.apk "$D/p
 "$U" -batchmode -quit -projectPath "$ROOT" -buildTarget Android -executeMethod AndroidBuild.RunMobile -logFile "$D/build.log" && test -s builds/JustSmash-Mobile.apk && sha256sum builds/JustSmash-Mobile.apk
 ```
 
-Verifikasi BuildReport baru sukses dan waktunya sesuai build (file lama yang masih ada tidak cukup); periksa manifest APK/izin, size, checksum, dan komit sumber. Serahkan APK lokal, bukti di atas dan status device terpisah. Setelah seluruh revisi selesai, tes akhir lulus, dan APK final terverifikasi, push commit sumber yang diuji ke branch kerja di `awedg17/JustSmash`; cocokkan SHA branch remote dengan commit lokal. APK diserahkan melalui chat, tidak masuk Git. Jangan push parsial, merge ke main, publish, beli aset, instal SDK jaringan, atau menambah sistem kontrak sponsor/kehidupan/pensiun/Career ganda. Jika data migrasi warisan, lisensi tertentu, GPU timing atau perangkat tidak tersedia, sebutkan persis gate yang belum terbukti; jangan menghentikan pekerjaan independen atau meminta review kecil. Hanya satu review pengalaman terintegrasi di akhir.
+Verifikasi BuildReport baru sukses dan waktunya sesuai build (file lama yang masih ada tidak cukup); periksa manifest APK/izin, size, checksum, dan komit sumber. Serahkan APK lokal, bukti di atas dan status device terpisah. R3 menggantikan instruksi rilis ini: tidak ada push oleh agent, termasuk setelah build lulus. APK diserahkan melalui chat, tidak masuk Git. Jangan push parsial, merge ke main, publish, beli aset, instal SDK jaringan, atau menambah sistem kontrak sponsor/kehidupan/pensiun/Career ganda. Jika data migrasi warisan, lisensi tertentu, GPU timing atau perangkat tidak tersedia, sebutkan persis gate yang belum terbukti; jangan menghentikan pekerjaan independen atau meminta review kecil. Hanya satu review pengalaman terintegrasi di akhir.

@@ -1,4 +1,8 @@
-## Scope aktif D-062 — overhaul visual/gameplay
+## Target aktif R3 — [D-066](05_DECISION_REGISTER.md)
+
+Ikuti [runbook R3](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan spesifikasi yang ditautkan di sana. Catatan revisi sebelumnya di bawah adalah riwayat bila bertentangan; bukan hasil R3.
+
+## Scope historis D-062 — overhaul visual/gameplay
 
 Plan35task disetujui2026-11-23; satu arena indoor tanpa penonton, dua karakter natural dan lima pukulan diprioritaskan. Exhibition tunggal/ganda putra tetap. History menyimpan pasangan poin side0/side1 setiap game sebelum reset, termasuk final; result menampilkan pemenang dan semua game. Tidak menebak history save lama. D-050/D-052, Official15, immediate-contact/finite-reach, grade dan seluruh setting tetap. Task blocked dilewati untuk kerja independen; tidak mengubah keputusan besar. Detail implementasi/gate di plan D-062 dan TESTING.
 

@@ -1,4 +1,8 @@
-## Desain aktif D-062 — natural badminton, arena tanpa penonton
+## Target aktif R3 — [D-066](05_DECISION_REGISTER.md)
+
+Ikuti [runbook R3](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan spesifikasi yang ditautkan di sana. Catatan revisi sebelumnya di bawah adalah riwayat bila bertentangan; bukan hasil R3.
+
+## Desain historis D-062 — natural badminton, arena tanpa penonton
 
 Identitas D-057 biru/kuning/Anton dipertahankan; overhaul mengutamakan mesh/rig/motion dan kontak natural sebelum dekorasi. T1 arena inti tanpa spectator/tribun/crowd, ofisial tetap. T7e result menambah pemenang eksplisit, total game dan baris skor side0:side1 tiap game; legacy unknown ditulis Data lama tidak tersedia. Capture actual runtime sebelum/sesudah, bukan mockup pengganti. Skor numerik dan still bukan kelulusan gerak/audio. Status QA aktual di TESTING; gate aset tiga kandidat/nol eligible tetap.
 

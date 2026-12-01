@@ -5,6 +5,54 @@ updated: 2026-11-23
 
 # Session Log
 
+## R3: seleksi nasional dan hasil kualifikasi | 1 Desember 2026
+
+Slot baru menyimpan undian 9 Januari hanya sesudah save sukses. Di Editor PC, buka ulang lalu mainkan kualifikasi 11 Januari melawan lawan yang tersimpan; kekalahan dari match point menambah 6 SP tanpa hadiah atau poin penempatan. EditMode 6/6 dan PlayMode 2/2 pada input identik. Rujukan XML di [[TESTING]]. Langkah berikut: jalur menang sampai 16 besar, di [[SESSION_HANDOFF]]. Belum build APK.
+
+## R3: perempat final Januari 2028 pada slot yang sama
+
+Kalender tahun kedua tersimpan sebelum pendaftaran dibuka. Di Editor, slot menerima pendaftaran 20 Desember, menyimpan lawan setelah konfirmasi 1 Januari, lalu mencatat hasil perempat final 3 Januari lewat court. Setup dipercepat; penutup laga dari match point. Lulus 11/11 EditMode dan 3/3 PlayMode. Jadwal Olimpiade/Thomas belum membuktikan event bisa dimainkan. Seleksi National masih terbuka. Rujukan XML dan pemeriksaan rute Kredit di [[TESTING]]; lanjutan kerja di [[SESSION_HANDOFF]].
+
+## R3: atlet baru boleh memilih jalur kualifikasi nasional
+
+Slot musiman bisa langsung meminta tempat pada 4 Januari 2027. Tanggal daftar bertahan setelah Boot; pada 9 Januari atlet belum punya lawan, gelar atau poin gratis. Uji lokal lulus 10/10 EditMode dan 5/5 PlayMode. Dua tes seleksi terpisah masih gagal di domain dan tombol penerbitan bagan. Bukti dan langkah berikutnya di [[SESSION_HANDOFF]] dan [[TESTING]].
+
+## R3: pendaftaran nasional bertahan setelah membuka ulang slot
+
+Finalis Local tanpa gelar mendaftar National Circuit pada 9 Januari 2027. Permintaan terlihat lagi lewat filter Terdaftar, dan bisa ditarik tanpa kehilangan lisensi. Uji Unity lokal: 22/22 EditMode dan 9/9 PlayMode. Bukti, frame, dan batas fitur di [[SESSION_HANDOFF]]. Berikutnya: seleksi di tenggat dan laga qualifying; saat ini tidak ada jaminan tempat di bagan.
+
+## R3: klasemen Local Open setelah publikasi Senin
+
+Sabtu, finalis menerima 60 poin hasil. Senin 11 Januari 2027, Peringkat menampilkan #2 dari bagan Local Open, menggantikan #63 dari ambang tetap. Rincian dan halaman terakhir Top 10 terbaca pada Game View 640×320. XML: 13/13 EditMode dan 9/9 PlayMode terarah; lokasi di [[SESSION_HANDOFF]]. Jalur masuk National Circuit belum tersambung.
+
+## R3: finalis Local Open menyimpan lisensi
+
+Lisensi muncul pada hasil semifinal yang sudah tersimpan. Kalah final tidak mencabutnya; setelah slot dibuka ulang, Peringkat menunjukkan “Lisensi kualifikasi nasional · Finalis Local Open”. Uji domain mencakup poin kedaluwarsa, hasil final menang/kalah dan callback ganda. 11/11 EditMode dan 7/7 PlayMode terarah; XML dan frame di [[SESSION_HANDOFF]]. Lisensi belum sama dengan pendaftaran National Circuit.
+
+## R3: servis dan reli memakai tombol yang terlihat
+
+Servis berubah menjadi Lompat di petak yang sama. Joystick bisa tetap ditahan saat memukul. Sentuhan kedua tidak menggandakan pukulan; Jeda membatalkan sentuhan lama. Editor dari Boot: 19/19 PlayMode terarah, termasuk regresi Turnamen dan simpan/keluar Career. Frame reli, gambar teks besar dan lokasi XML ada di [[SESSION_HANDOFF]]. Pada 320 dp dengan teks 130%, sebagian garis tertutup. Jersey dan celana pendek belum terpasang.
+
+## R3: potongan rambut sampai ke perempat final
+
+Buat Atlet sekarang memisahkan rambut, ikat kepala dan warna kulit. Setelah slot dibuka ulang, penampilan yang disimpan tetap dipakai di Local Open. Preview wajah bebas dari tombol Kembali; lengan bebas dan tumit bergerak berbeda setelah lob, drop dan smash. Uji PlayMode terarah 10/10 dari root. Outfit pertandingan masih memakai celana panjang. Frame dan XML: [[SESSION_HANDOFF]].
+
+## R3: Career Local Open terekam dari Game View
+
+Rekaman 78,644 detik dengan audio game dan 19 pengembalian dari pemain otomatis tersimpan di `evidence/r3/r3-20261130-153621/career-rally-checkpoint/`. Undian dari slot dan perempat final terlihat; pakaian serta kontrol rally masih versi sebelum integrasi atlet/HUD. Hash media dan batas pemeriksaan ada di [[SESSION_HANDOFF]].
+
+## R3: undian yang bisa dibuka dari slot
+
+Turnamen menampilkan jadwal dan pasangan tersimpan. Back mempertahankan filter dan halaman. Jika penyimpanan perempat final gagal, Jeda menyediakan Ulangi simpan & keluar tanpa menghilangkan skor. Bukti PlayMode: `tournament-browser-integrated/` 7/7, `career-pause-exit-green/` 5/5, `presentation-model-green/` 8/8. [[SESSION_HANDOFF]] mencatat batas hasil ini.
+
+## R3: pemilih slot dan lanjut pertandingan
+
+Home melanjutkan pertandingan Career atau ganda tersimpan dari skor dan giliran servis yang sama. Administrasi slot pindah ke Opsi. Enam pemeriksaan lulus di `evidence/r3/r3-20261130-153621/picker-options-green/`. Papan skor juga sudah melewati ambang 48 px di `board-perspective/`. [[SESSION_HANDOFF]] memisahkan bukti ini dari pekerjaan Career dunia dan APK.
+
+## Eksekusi R3: arena dan jangkauan
+
+[[SESSION_HANDOFF]] memuat checkpoint `r3-20261130-153621`, bukti gambar dua ujung lapangan dan cacat ukuran papan yang masih terbuka. Tidak ada build atau tes HP pada checkpoint ini.
+
 ## R2 — Regresi tenggat, cadangan slot, dan ulang simpan
 
 Sebelum perbaikan, 4 kasus gagal di `evidence/r2/review-fix-red-1796018152/`: latihan dan pendaftaran melewati tenggat, ID utama salah menghalangi pemulihan cadangan, dan pesan gagal tetap terlihat setelah ulang simpan. Sesudah perbaikan, `evidence/r2/review-fix-green-1796018282/` mencatat 12/12 EditMode dan 28/28 PlayMode lulus, termasuk keputusan di Beranda setelah buka ulang slot terdaftar. Ini uji terarah di Editor, bukan suite penuh atau build Android.

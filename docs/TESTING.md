@@ -1,4 +1,71 @@
 
+## R3: seleksi National Circuit sampai hasil kualifikasi (K07/B05, B07)
+
+Unity 6000.3.18f1, Editor PC, save uji terisolasi. Baseline `national-selection-domain-red` tidak menemukan `PublishNationalSelection`; `national-selection-court-red` berhenti di tombol `Ikuti seleksi` (lebar 0). XML lama dipertahankan.
+
+- [EditMode: 6/6](../evidence/r3/r3-20261130-153621/national-slot-selection-edit/results.xml). Pada slot uji ini: 30 pendaftar, 29 berperingkat, 1 belum berperingkat. Seleksi 9 Januari memakai publikasi Senin 4 Januari. Poin final Local hari Sabtu belum masuk. Pemain diterima di kualifikasi; 19 fixture tersimpan dan tidak berubah setelah reload. Memilih edisi yang salah atau mengulang seleksi tidak mengubah file. Regresi empat slot, migrasi lama, sepuluh hasil Local terbaik, pendaftaran sebelum final dan jalur awal nasional juga lulus.
+- [PlayMode: 2/2](../evidence/r3/r3-20261130-153621/national-slot-selection-court/results.xml). Dari Boot lewat kontrol UI: saat `.lock` ditahan, pesan gagal terlihat, status tetap `Menunggu seleksi`, byte slot tetap sama. Setelah lock dilepas, seleksi pada tanggal yang sama menyimpan bagan. Tidak ada laga pada 9 Januari. Pada 11 Januari, reload dan `Main laga` memakai lawan dan ID tersimpan (`2027-national-1/qualifying/Q-2` pada run ini). Fixture menyelesaikan match point melalui court: kalah 9:15, 11:15. Setelah reload ada empat hasil (tiga Local, satu nasional), 28 SP dari 22, hadiah tetap 600 dan poin penempatan laga ini 0. Navigasi filter, halaman dan bagan Local juga lulus.
+
+Kedua run memakai 14 input beku yang sama (`inputs.sha256`, SHA-256 manifest `6d959097fdb034fdc7176fc2d558faf6c60c204f76c601aad4470a33db43cd8f`). Run modul [pramusim dan draw: 33/33](../evidence/r3/r3-20261130-153621/national-opening-world/results.xml) mendahului integrasi ini; hitung terpisah. Uji PlayMode di atas tidak membuktikan kemenangan kualifikasi sampai 16 besar, satu laga natural penuh, atau APK Android.
+
+## R3: kalender 2028 dipakai di slot aktif (K08/B08) (checkpoint sebelumnya)
+
+Semua run di `evidence/r3/r3-20261130-153621/`, Unity Editor 6000.3.18f1, save fixture terisolasi. Baseline `rollover-domain-red` (0/1) tidak menemukan `2028-local-opener` dalam transaksi 1 Desember. `rollover-court-red` (0/1) memberi `NextAgendaDay = -1` pada 19 Desember, alih-alih 350 (20 Desember).
+
+- `rollover-domain-integrated/results.xml`: 11/11. Gagal simpan 1 Desember tidak mengubah bytes slot atau tanggal. Retry menyimpan 65 edisi tahun 2028 tanpa ID ganda; tanggal Local/National sesuai Senin pertama dan offset tujuh hari. Edisi Local ketiga meliputi 29 Februari. Edisi 2027, bagan pertama dan receipt lama sama setelah reload. Tahun penanda 2032 pada slot Januari 2028 ditolak tanpa menulis.
+- `rollover-court-integrated/results.xml`: 3/3. Dari Boot: buat slot, percepat setup dengan keputusan domain sampai 19 Desember, lanjutkan simulasi, daftar 20 Desember, konfirmasi 1 Januari, buka ulang dan mainkan QF 3 Januari. Lawan run ini Daru Naven, ID `2028-local-opener/e1a3847d75f7471aa710a83d3d1cbe32:athlete:0/main/QF-2`. Penutup dari match point Official 15 lewat court dan review; satu receipt kalah, 18 poin, 180 hadiah, +6 SP, nol gelar. Regresi lain: pembuka 2027 dan Stop saat disk sibuk.
+
+14 nama kasus unik, tanpa skip atau inconclusive; 17 hash input sama pada kedua run integrasi dan sesudahnya. Ini bukti rollover dan hasil **Local Open**, bukan bukti tanding Olimpiade/Thomas, pilihan Classic 21 atau kelulusan seleksi nasional. Backup: `.backups/season-calendar_20261130_213138/`.
+
+## R3: rute rekaman Kredit dari Pengaturan
+
+`MobileMatchTests.FullUiAndGameAudioCaptureSmoke` gagal pada baseline: rect `Kredit` di Home selebar 0. Setelah rute fixture diperbaiki, `evidence/r3/r3-20261130-153621/credits-capture-route-integrated/results.xml` lulus 1/1 PlayMode. Dari 13 input yang dibekukan, hanya `MobileMatchTests.cs` berbeda dari `credits-capture-route-red`. Kesepuluh PNG berbeda nama, ukuran 1102×471; `ui-Credits.png` menampilkan Kredit dan Kembali. PCM stereo 48000 Hz, 245760 sample float, RMS 0,003425. Skor pada `ui-Result-controlled.png` dibuat oleh fixture. Ini pemeriksaan navigasi dan keluaran audio Editor, bukan video final atau penilaian mix.
+
+## R3: jalur awal Kualifikasi nasional dan batas bukti seleksi
+
+Semua path run di bawah berada di `evidence/r3/r3-20261130-153621/`. Dua baseline disimpan terpisah:
+
+- `national-start-domain-red/results.xml`: 0/2, pembuatan slot dengan jalur 2 ditolak (`Slot karier tidak valid`). `national-start-court-red/results.xml`: 0/1, dua ketukan `Titik awal` kembali menampilkan `Klub Kota`, seharusnya `Kualifikasi nasional`.
+- `national-selection-domain-red/results.xml`: dua kasus gagal. Kasus seleksi tidak menemukan `PublishNationalSelection`. Tes empat slot masih mengharapkan 37 edisi non-Local, padahal terdapat 50 setelah National ditambahkan. `national-selection-court-red/results.xml`: tombol `Ikuti seleksi` tidak tersedia. Dua kegagalan khusus seleksi masih terbuka; tes kalender empat slot sudah diperbaiki dan diuji ulang tanpa mengurangi cakupan.
+
+Setelah perubahan jalur awal, `national-start-domain-integrated/results.xml` lulus 10/10 dan `national-start-court-integrated/results.xml` lulus 5/5. Kedua Editor exit 0; 15 nama kasus unik, tanpa skip, 14 hash input cocok di kedua run. Tes domain memeriksa rekomendasi tanpa auto-entry, stamina/teknik 70, tidak ada hasil gratis, penolakan perubahan asal tanpa mengubah byte slot, Local opsional ketika sengaja didaftarkan, dan tepat 63 ID edisi unik (13 Local, 13 National, 37 lainnya). Dari Boot, fixture membuat slot jalur nasional, melihat asal lisensi di Peringkat, mendaftar pada 4 Januari, membuka ulang slot lalu mencapai tenggat 9 Januari. Tidak ada lawan, poin dunia atau prize dari pendaftaran. Regresi finalis Local dan resume Exhibition ganda ikut lulus. Suite ini tidak menguji hasil undian atau laga nasional.
+
+## R3: pendaftaran National Circuit dari hasil Local
+
+Awal: `national-request-domain-red/results.xml` gagal karena finalis mendapat `NextEntryId == null`; `national-request-court-red/results.xml` gagal karena edisi nasional tidak muncul di Turnamen. Di `evidence/r3/r3-20261130-153621/`, `national-request-domain-integrated/results.xml` lulus 22/22 dan `national-request-court-integrated/results.xml` lulus 9/9. Kedua Editor exit 0. Ada 31 nama kasus unik, tanpa skip atau inconclusive; 18 hash input sama sebelum dan sesudah kedua run.
+
+Domain menguji 13 edisi 2027, batas daftar, ID atlet, permintaan ganda, field save tidak valid, permintaan sebelum final Local, dan penarikan. Dari Boot, fixture menyelesaikan poin penutup tiga laga Local pada save terisolasi. Atlet tanpa gelar mendaftar pada 9 Januari. Saat file lock slot ditahan, layar tetap di detail dengan pesan gagal dan byte slot tidak berubah. Sesudah lock dilepas, satu permintaan tersimpan. Membuka ulang detail tidak mendaftar ulang. Frame `national-request-court-integrated/NationalRegistrationUsesTheChosenEditionAndSurvivesBoot-241d9c22/pendaftaran-nasional.png` merekam permintaan sebelum ditarik. Pengujian belum mencakup seleksi atau pertandingan National Circuit.
+
+## R3: klasemen mingguan dari bagan Local Open
+
+Di `evidence/r3/r3-20261130-153621/`, `local-standings-domain-red/` gagal 2/2: finalis sudah bernomor 63 pada Sabtu dan tabel peserta belum tersedia. `local-standings-court-red/` gagal 1/1 pada layar Peringkat. Setelah integrasi, `local-standings-domain-integrated/` lulus 13/13 dan `local-standings-court-integrated/` lulus 9/9; 22 kasus unik, tanpa skip, gagal, atau inconclusive. Kedua Editor exit 0; `source.sha256` sama di dua run.
+
+EditMode membandingkan delapan ID dengan undian asli, juara dengan pemenang final, urutan seri, umur hasil tepat 364 hari, serta 11 edisi yang menghasilkan 100 + 9×60 = 640 poin terhitung. PlayMode memakai save terisolasi dan poin penutup laga lewat court, bukan tiga pertandingan alami. Setelah buka ulang, Sabtu belum ada ranking; Senin 11 Januari ada #2/60 poin. Pada 640×320 halaman terakhir memuat #8, Rincian menunjukkan `9 Jan · Local Open · Finalis · 60 poin`, dan Kembali mempertahankan halaman. Byte slot tidak berubah ketika menjelajah. Bagan, deadline, save/exit, ranking dan arsip legacy ikut diuji. Frame tersimpan di subfolder fixture `LocalFinalistSeesLicenceOnResultAndAfterReopeningWithoutTitle-90c690de/` milik run court. Pengujian ini tidak mengukur ergonomi HP atau peringkat nasional/dunia.
+
+## R3: lisensi setelah mencapai final Local Open
+
+Di `evidence/r3/r3-20261130-153621/`, `finalist-licence-domain-red/` gagal 2/2 karena ID edisi pemberi lisensi masih null sesudah semifinal menang. `finalist-licence-court-red/` gagal 1/1: hasil di lapangan hanya `Semifinal · +8 SP`. `finalist-licence-domain-green/` lulus 11/11 EditMode, `finalist-licence-court-green/` lulus 7/7 PlayMode; tidak ada skip atau inconclusive. Hash 10 source/fixture tercantum dalam `source.sha256` pada kedua run.
+
+Fixture dari Boot membuka slot baru, mendaftar Local, mengatur keadaan match point legal, lalu memberi poin lewat court dan menunggu review/commit tiap ronde. QF menang, SF menang, final kalah; hasil final membayar 60 poin dan 600 kredit tepat sekali. Bukti lisensi tetap terlihat pada tab Peringkat sesudah reload scene dan slot, dan tidak pindah ke slot baru. Dalam uji domain, poin turun menjadi nol setelah 364 hari; ID lisensi tetap `2027-local-opener` baik untuk juara maupun runner-up. Bukan tiga pertandingan alami atau bukti entry/undian nasional.
+
+## R3: HUD, dua jari, dan pemulihan joystick setelah Jeda
+
+Bukti: `evidence/r3/r3-20261130-153621/`. `match-hud-red/results.xml` 0/4: saat pemanasan target Lompat masih aktif meski tidak terlihat, geometri stick berbeda pada 320/360 dp, dan tidak ada Canvas pertandingan saat reli. Setelah integrasi, `match-hud-integrated/results.xml` 15/16: satu kegagalan pusat joystick saat Jeda, selisih 28,04089 unit input.
+
+`match-hud-rally-green/results.xml`: 19/19 PlayMode dari Boot dengan save terisolasi, 0 gagal/skip/inconclusive. Cakupan: servis lepas sekali, lob saat bergerak, pembatalan dan jari asing, Jeda/Lanjut, replay, point/result, serta regresi identitas tim, Turnamen dan simpan/keluar Career. `CaptureRallyHudAcrossFormatsAndEnds-07b88489/` berisi reli tunggal dan ganda, dua ujung, dengan/tanpa Lompat ditahan. `MatchHudUsesVisibleBoundsAtLargeTextAndCutouts-886e9fe5/` mengukur posisi piksel tombol terhadap hitbox pada delapan kombinasi safe area dan teks, termasuk skor 9 menjadi 10 tanpa panel bergeser. Nama panjang di fixture ini sintetis; nilainya bukan hasil pertandingan. Pengujian input otomatis di Editor, bukan sentuhan HP. Sebagian garis lapangan masih tertutup pada frame 320 dp/130%.
+
+## R3: rambut, gerak setelah kontak, dan preview Career
+
+Di `evidence/r3/r3-20261130-153621/`, `athlete-binds-red/` gagal 2/2 pada baseline: mesh belah samping belum terikat dan selisih naik tumit smash/drop nol. Setelah integrasi, `athlete-playable-first/` lulus 6/7: tap Gaya rambut masih menyalakan band. `athlete-career-integrated/` lulus 10/10 setelah pilihan dipisah, tetapi gambar menunjukkan Kembali menutupi dahi. `appearance-framing-red/` mereproduksi puncak kepala pada 10,3 px dari atas (batas bawah header 92 px, jarak aman 8 px).
+
+Run akhir bagian ini, `appearance-framing-integrated/results.xml`, lulus 10/10 tanpa skip dari Boot di Unity Editor. Game View 1280×720: puncak rambut klasik 177,9 px, belah samping 163,2 px, belah samping dilihat dari belakang 175,9 px. Uji mencoba empat kombinasi rambut/band, membatalkan edit, membuka kembali slot, dan memeriksa renderer atlet di perempat final. Uji gerak mencakup empat aktor, dua orientasi, forehand/backhand, pemulihan pose serta kontak langsung. Hash input terpilih dan frame asli tercantum di `athlete-checkpoint.json` dalam run terakhir. Hitung sepuluh kasus unik, bukan sepuluh per percobaan. Bukan uji Android atau penerimaan gerak pada kecepatan normal.
+
+## R3: arena dan kontak, Unity PlayMode PC
+
+`hit-event-red/` 0/1: event gameplay belum tersedia; `hit-event-green/` 6/6 untuk satu publikasi hit dengan arah/posisi/waktu, pose, suara dan buffer. `board-perspective/` 4/4: teks papan 49,36 px dari kamera 471 px (sebelumnya 19,22); skor 0:0 menjadi 1:0, render `two-row-board-14-13.png` menunjukkan 14:13.
+
+`evidence/r3/r3-20261130-153621/`: `arena-red/` salah fixture, `arena-red-behavior/` gagal karena posisi crowd; `arena-integrated/` 5/6 lulus termasuk kedua end/dua lapangan tanpa physics, frame kamera tanpa HUD. Papan 19,22 px vs gate lama 48 px masih terbuka. `contact-red/` dua gagal seperti diharapkan; `contact-green/` 6/6 lulus: matriks reach, dua end, tiga bot ganda, pilihan RNG dan buffer satu hit. Game View PC dengan input sintetis; bukan Android.
+
 ## Polish sebelum rilis — 2026-11-25
 
 Kontak memakai satu keputusan tinggi/jangkauan `AthleteVisual.ReachFailure`, juga dipakai `CanReach`, release dan buffer. HUD satu slot dengan hasil poin mengalahkan feedback rally. Patch siku/crowd diterapkan tanpa mengubah badan/kaki, kok, Official15, stamina atau timing kontak.

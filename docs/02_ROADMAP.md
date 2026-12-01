@@ -1,4 +1,8 @@
-## Prioritas aktif D-062 — overhaul, 2026-11-23
+## Target aktif R3 — [D-066](05_DECISION_REGISTER.md)
+
+Ikuti [runbook R3](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan spesifikasi yang ditautkan di sana. Catatan revisi sebelumnya di bawah adalah riwayat bila bertentangan; bukan hasil R3.
+
+## Prioritas historis D-062 — overhaul, 2026-11-23
 
 Plan35task di `.hermes/plans/2026-11-22_gameplay-visual-character-overhaul.md` diizinkan. T0/T1 local verified; T2 mesh/rig/motion blocked3kandidat/0eligible, tidak integrasi/modeling ulang. T5a net/predictor dan T5c RNG local numeric verified; continuous-motion belum. T7e history/result/legacy/review implemented dan targeted verified, final regression pending. T6e Training stale state fixed3/3, save notice sedang diuji. Kerjakan task independen; dekorasi menunggu gate karakter/motion. D-050/D-052/no-native-input/no-push tetap, APK lama bukan source sekarang.
 

@@ -1,4 +1,8 @@
-## D-065 — APPROVED: rilis lokal terpadu revisi 2
+## D-066 — Eksekusi koreksi R3 (30 November 2026)
+
+Pemilik meminta runbook R3 dikerjakan. Acuan: [R3](../.hermes/plans/JustSmash_Correction_Plan_R3_2026-11-30.md) mengoreksi [master asli](../.hermes/plans/JustSmash_Master_Asli_2026-11-29.md). Target: Quaternius Standard berpakaian olahraga, navy/Inter dengan Anton hanya untuk judul pendek, lapangan samping dekoratif dan crowd hanya di ujung seberang kamera pada semua mode. Career tunggal dari slot hingga kompetisi dunia; Exhibition tunggal/ganda dan Latihan tetap. Buktikan lewat rally, tampilan dan alur slot nyata. D-049/D-050/D-052 tetap; tidak push, tidak tes HP oleh agent. Perintah eksekusi bukan penerimaan hasil.
+
+## D-065 — APPROVED: rilis lokal terpadu revisi 2 (riwayat; warna, tribun dan rilis digantikan D-066)
 
 Spesifikasi aktif: [master revisi 2](../.hermes/plans/JustSmash_Integrated_Game_and_Career_Plan_2026-11-29.md). Career tunggal, Olimpiade dan Thomas Cup masuk target APK. Pertahankan Exhibition ganda. Susunan Career mengikuti referensi, bukan warna dan tipografinya. Latihan memakai tribun jauh; pertandingan memakai tribun dekat di beberapa sisi, wasit, papan sponsor, kursi atau meja dan tas dekorasi statis. Penerimaan badan/gerak mengikuti referensi revisi; ini tidak menyetujui kandidat smash tertahan. Tes HP tetap oleh pemilik. Keputusan scope bukan pernyataan fitur sudah selesai.
 

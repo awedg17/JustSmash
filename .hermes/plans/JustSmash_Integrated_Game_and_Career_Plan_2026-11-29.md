@@ -1,5 +1,7 @@
 # JUST SMASH — Rencana Implementasi Terpadu
 
+> Arsip R2. Untuk eksekusi gunakan [runbook R3](2026-11-30_JustSmash_R3_Runbook_Eksekusi.md), [koreksi R3](JustSmash_Correction_Plan_R3_2026-11-30.md) dan [master asli](JustSmash_Master_Asli_2026-11-29.md). Instruksi lama tentang tema, tribun, tes input native serta rilis tidak berlaku.
+
 **Tanggal:** 29 November 2026 (Asia/Jakarta)  
 **Revisi 2:** Olimpiade, BWF World Tour/Finals/World Championships dan Thomas Cup menjadi scope aktif; simulasi tanggal dapat dihentikan manual. Dunia diperluas ke 48 negara/NOC dan 800 atlet.  
 **Tujuan:** satu game badminton Android yang nyaman dimainkan, dengan atlet natural, pertandingan yang terbaca, UI untuk layar kecil, dan karier tunggal yang benar-benar berjalan sampai peringkat dunia nomor satu.  

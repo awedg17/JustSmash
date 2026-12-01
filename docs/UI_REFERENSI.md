@@ -1,3 +1,7 @@
+## Target aktif R3 — [D-066](05_DECISION_REGISTER.md)
+
+Ikuti [runbook R3](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan spesifikasi yang ditautkan di sana. Catatan revisi sebelumnya di bawah adalah riwayat bila bertentangan; bukan hasil R3.
+
 # Referensi UI JustSmash
 
 2026-11-15 — usulan arah visual, belum disetujui/dipakai sebagai desain final. Screenshot terpublikasi diperiksa langsung; bukan gambar JustSmash dan bukan bukti interaksi atau animasi. Tidak ada aset referensi diimpor ke Unity.

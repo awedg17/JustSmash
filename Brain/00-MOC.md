@@ -9,6 +9,10 @@ Unity badminton mobile game. Offline, Android landscape, singles + ganda putra, 
 
 Mulai dari sini tiap sesi. Urutan baca: halaman ini → [[SESSION_HANDOFF]] (checkpoint terbaru) → [[AI_RULES]] (batas kerja) → [[05_DECISION_REGISTER]] (keputusan aktif) → dokumen sesuai task.
 
+Untuk sesi **koreksi R3**, mulai dari [runbook eksekusi lintas sesi](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan [lampiran R3 asli](../.hermes/plans/JustSmash_Correction_Plan_R3_2026-11-30.md). Keduanya dokumen rencana. Saat eksekusi diizinkan, ambil checkpoint R3 terakhir atau mulai K00 jika belum ada; hasil R2 dan catatan lama di bawah bukan bukti kelulusan R3.
+
+Checkpoint Career terbaru: **seleksi National Circuit sampai hasil kualifikasi 11 Januari** teruji dari Boot (Editor PC). Untuk run, batas bukti dan langkah berikut lihat [[SESSION_HANDOFF]] dan [[TESTING]].
+
 ## Dokumen sumber
 
 | Note | Fungsi |
