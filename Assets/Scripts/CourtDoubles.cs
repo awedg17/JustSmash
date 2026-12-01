@@ -185,16 +185,8 @@ namespace JustSmash
         {
             var root = Actor(id); int side = id % 2; float sign = Match.Points[side] % 2 == 0 ? 1 : -1;
             shuttle.position = root.TransformPoint(new Vector3(.35f, 1, .45f));
-            velocity = LaunchVelocity(shuttle.position, EndPoint(new Vector3((side == 0 ? -1 : 1) * sign * 1.3f, .04f, side == 0 ? 2.6f : -2.6f)), 1.15f);
-            lastPlayer = id; lastHitter = side; serviceFlight = flying = true; MatchState = "Rally";
-            BotPose(id, "Serve"); MarkLanding(); PlaySound("racket", "Serve");
-        }
-        void BotPose(int id, string shot)
-        {
-            if (id == 1) { aiContactAt = Time.time; opponentStroke = shot; opponentContact = shuttle.position; }
-            else if (id == 2) { partnerStroke = shot; partnerContact = shuttle.position; partnerAt = Time.time; }
-            else { secondStroke = shot; secondContact = shuttle.position; secondAt = Time.time; }
-            Visual(id).Present(shot, 0, shuttle.position, Vector3.zero, 0, 0);
+            serviceFlight = flying = true; MatchState = "Rally";
+            CommitHit(id, "Serve", LaunchVelocity(shuttle.position, EndPoint(new Vector3((side == 0 ? -1 : 1) * sign * 1.3f, .04f, side == 0 ? 2.6f : -2.6f)), 1.15f));
         }
         Vector3 PredictTeamContact(int side)
         {
@@ -284,7 +276,7 @@ namespace JustSmash
                 if (side != receiving || id != owner || now < teamThink[id] || velocity.y >= 0 || !CanReceive(id)) continue;
                 if (shuttle.position.z * EndSign * (side == 0 ? -1 : 1) < .15f) continue;
                 string shot = shuttle.position.y >= 1.45f ? "Clear" : "Lift";
-                if (!Visual(id).CanReach(shuttle.position, shot)) continue;
+                if (HitEnvelope.Failure(root, shuttle.position, shot).Length != 0) continue;
                 float choice = (OpponentNoise() + 1) * .5f;
                 if (shuttle.position.y > 1.9f && choice < (Difficulty == "Hard" ? .65f : Difficulty == "Normal" ? .30f : .10f)) shot = "Smash";
                 else if (shuttle.position.y >= 1.45f && choice < (Difficulty == "Easy" ? .35f : .75f)) shot = "Drop";
@@ -299,13 +291,16 @@ namespace JustSmash
                     if (space > gap) { gap = space; x = candidate.x * EndSign; }
                 }
                 x = Mathf.Clamp(x + OpponentNoise() * profile.AimError, -2.85f, 2.85f);
-                velocity = LaunchVelocity(shuttle.position, EndPoint(new Vector3(x, .04f, (side == 0 ? 1 : -1) * z)), shot == "Smash" ? .6f : shot == "Drop" || shot == "Net" ? 1.2f : 1.65f);
+                var aim = EndPoint(new Vector3(x, .04f, (side == 0 ? 1 : -1) * z));
+                aim += ContactResponseProfile.Offset(shuttle.position - root.position, velocity,
+                    shot == "Clear" || shot == "Smash" || shot == "Drop", (side == 0 ? 1 : -1) * (int)EndSign, 70);
+                var outgoing = LaunchVelocity(shuttle.position, aim, shot == "Smash" ? .6f : shot == "Drop" || shot == "Net" ? 1.2f : 1.65f);
                 float cost = shot == "Smash" ? BootDiagnostics.Current.smashCost : BootDiagnostics.Current.shotCost;
                 if (id == 1) OpponentEnergy = Mathf.Max(0, OpponentEnergy - cost);
                 else if (id == 2) partnerEnergy = Mathf.Max(0, partnerEnergy - cost);
                 else secondEnergy = Mathf.Max(0, secondEnergy - cost);
-                lastPlayer = id; lastHitter = side; serviceFlight = false;
-                BotPose(id, shot); MarkLanding(); PlaySound("racket", shot);
+                serviceFlight = false;
+                CommitHit(id, shot, outgoing);
                 BootDiagnostics.Log("AI", "doubles return player=" + id + " " + shot); break;
             }
         }

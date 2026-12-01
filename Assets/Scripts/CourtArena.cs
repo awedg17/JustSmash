@@ -199,26 +199,35 @@ namespace JustSmash
             float height = BootDiagnostics.Current.netHeight;
             foreach (float x in new[] { -width, width }) Shape("NetPost", PrimitiveType.Cylinder, new Vector3(x, height * .5f, 0), new Vector3(.05f, height * .5f, .05f), white);
         }
-        GameObject courtsideTribunes;
-        Transform matchFixtures, arenaUmpire;
+        // At the real match camera the 3.2 x 1.2 seed gave only 19 px for both rows.
+        const float BoardWidth = 4.6f, BoardHeight = 3.05f;
+        Transform matchFixtures, arenaUmpire, scoreBoard;
+        readonly GameObject[] endBays = new GameObject[2];
+        int activeArenaEnd;
 
+        void SetArenaEnd(int end)
+        {
+            if (activeArenaEnd == end || scoreBoard == null) return;
+            activeArenaEnd = end;
+            endBays[0].SetActive(end < 0); endBays[1].SetActive(end > 0);
+            scoreBoard.SetPositionAndRotation(new Vector3(0, 3.62f, end * 14.9f), Quaternion.Euler(0, end < 0 ? 180 : 0, 0));
+        }
         void BuildAudience()
         {
             var material = new Material(SpriteShader) { name = "Tribune silhouettes" };
             arenaMaterials.Add(material);
             var audience = new GameObject("TribuneAudience").transform;
-            courtsideTribunes = new GameObject("CourtsideTribunes");
-            courtsideTribunes.transform.SetParent(audience, false);
-            foreach (int side in new[] { -1, 1 })
+            foreach (int end in new[] { -1, 1 })
             {
-                foreach (int end in new[] { -1, 1 })
-                    BuildAudienceSection(courtsideTribunes.transform, material, new Vector3(side * 6.45f, 0, end * 4.6f), Vector3.back * side, Vector3.right * side);
-                BuildAudienceSection(audience, material, new Vector3(side * 6.15f, 0, 12.8f), Vector3.right, Vector3.forward);
+                var bay = new GameObject(end < 0 ? "SouthStand" : "NorthStand");
+                endBays[end < 0 ? 0 : 1] = bay; bay.transform.SetParent(audience, false);
+                BuildAudienceSection(bay.transform, material, new Vector3(0, 0, end * 13), Vector3.right * end, Vector3.forward * end);
+                bay.SetActive(end > 0);
             }
         }
         void BuildAudienceSection(Transform parent, Material material, Vector3 position, Vector3 across, Vector3 rear)
         {
-            const int seatsPerRow = 8;
+            const int seatsPerRow = 18;
             const float spacing = .57f;
             var vertices = new List<Vector3>();
             var colors = new List<Color32>();
@@ -231,7 +240,7 @@ namespace JustSmash
             section.transform.SetParent(parent, false);
             section.transform.localPosition = position;
 
-            for (int row = 1; row >= 0; row--)
+            for (int row = 2; row >= 0; row--)
             {
                 Vector3 ledge = rear * (row * .82f) + Vector3.up * (.53f + row * .44f);
                 float halfWidth = seatsPerRow * spacing / 2 + .14f;
@@ -290,34 +299,78 @@ namespace JustSmash
                 triangles.Add(c);
             }
         }
+        void BuildSideCourts()
+        {
+            var surface = ArenaMaterial(new Color(.115f, .245f, .205f));
+            var paint = ArenaMaterial(new Color(.53f, .60f, .55f));
+            var netMaterial = new Material(SpriteShader) { name = "Practice court net" }; arenaMaterials.Add(netMaterial);
+            float w = BootDiagnostics.Current.doublesHalfWidth, s = BootDiagnostics.Current.singlesHalfWidth, l = BootDiagnostics.Current.halfLength;
+            var vertices = new List<Vector3>(); var colors = new List<Color32>(); var indices = new List<int>();
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 tint)
+            {
+                int i = vertices.Count; vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
+                for (int n = 0; n < 4; n++) colors.Add(tint);
+                indices.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
+            }
+            void Stripe(float x0, float z0, float x1, float z1) => Quad(new Vector3(x0, 0, z0), new Vector3(x0, 0, z1), new Vector3(x1, 0, z1), new Vector3(x1, 0, z0), Color.white);
+            Mesh Finish(string name)
+            {
+                var m = new Mesh { name = name }; m.SetVertices(vertices); m.SetColors(colors); m.SetTriangles(indices, 0); m.RecalculateNormals();
+                m.uv = new Vector2[vertices.Count]; arenaMeshes.Add(m); vertices.Clear(); colors.Clear(); indices.Clear(); return m;
+            }
+            float h = CourtLineWidth * .5f;
+            foreach (float x in new[] { -w, -s, s, w }) Stripe(x - h, -l, x + h, l);
+            foreach (float z in new[] { -l, -DoublesServiceLine, -ShortServiceLine, ShortServiceLine, DoublesServiceLine, l }) Stripe(-w, z - h, w, z + h);
+            Stripe(-h, -l, h, -ShortServiceLine); Stripe(-h, ShortServiceLine, h, l);
+            var markings = Finish("Practice court paint");
+            void Web(float x0, float y0, float x1, float y1, Color32 tint) => Quad(new Vector3(x0, y0, 0), new Vector3(x0, y1, 0), new Vector3(x1, y1, 0), new Vector3(x1, y0, 0), tint);
+            float top = BootDiagnostics.Current.netHeight; Color32 cord = new Color32(63, 76, 78, 255), tape = new Color32(161, 173, 167, 255);
+            for (int n = 0; n <= 28; n++) { float x = Mathf.Lerp(-w, w, n / 28f); Web(x - .006f, top - NetDepth, x + .006f, top, cord); }
+            for (int n = 0; n <= 5; n++) { float y = top - NetDepth * (n / 5f); Web(-w, y, w, y + .012f, cord); }
+            Web(-w, top - .045f, w, top, tape);
+            foreach (float x in new[] { -w, w }) Web(x - .025f, 0, x + .025f, top, tape);
+            var net = Finish("Practice court net and posts");
+            void Layer(Transform parent, string name, float y, Mesh mesh, Material mat)
+            {
+                var obj = new GameObject(name); obj.transform.SetParent(parent, false); obj.transform.localPosition = Vector3.up * y;
+                obj.AddComponent<MeshFilter>().sharedMesh = mesh; var renderer = obj.AddComponent<MeshRenderer>(); renderer.sharedMaterial = mat;
+                renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
+            }
+            foreach (int side in new[] { -1, 1 })
+            {
+                var root = new GameObject("DecorativeCourt").transform; root.position = Vector3.right * (side * 10.5f);
+                ArenaPart("Mat", new Vector3(0, -.032f, 0), new Vector3(8, .064f, 16), surface, root);
+                Layer(root, "Markings", .003f, markings, paint); Layer(root, "Net", 0, net, netMaterial);
+            }
+        }
         void BuildArena()
         {
             var ink = ArenaMaterial(new Color(.045f, .075f, .09f));
             var steel = ArenaMaterial(new Color(.28f, .34f, .36f));
             var seats = ArenaMaterial(new Color(.12f, .24f, .26f));
-            var teal = ArenaMaterial(new Color(.094f, .345f, .925f));
+            var teal = ArenaMaterial(new Color(.12f, .27f, .33f));
             // CelCourt ignores ambient/intensity: finish the hall without flooding gameplay.
             GameObject.Find("HallFloor").GetComponent<Renderer>().sharedMaterial.color = new Color(.11f, .17f, .24f);
             GameObject.Find("HallBackWall").GetComponent<Renderer>().sharedMaterial.color = new Color(.15f, .21f, .28f);
             var lining = ArenaMaterial(new Color(.07f, .11f, .17f));
-            ArenaPart("HallWallLining", new Vector3(0, .72f, 15.78f), new Vector3(19.6f, 1.44f, .12f), lining);
-            ArenaPart("HallLiningCap", new Vector3(0, 1.46f, 15.74f), new Vector3(19.6f, .04f, .20f), steel);
+            foreach (int end in new[] { -1, 1 })
+            {
+                ArenaPart("HallWallLining", new Vector3(0, .72f, end * 18.62f), new Vector3(33.6f, 1.44f, .12f), lining);
+                ArenaPart("HallLiningCap", new Vector3(0, 1.46f, end * 18.56f), new Vector3(33.6f, .04f, .20f), steel);
+            }
             // ponytail: unlit diffusers imply fixtures; keep the single existing key light.
             var paper = new Material(SpriteShader) { name = "Ceiling diffuser", color = new Color(.70f, .76f, .78f) };
             arenaMaterials.Add(paper);
-            BuildAudience();
+            BuildAudience(); BuildSideCourts();
             BakeSeatedOfficial();
             matchFixtures = new GameObject("MatchFixtures").transform;
             foreach (int side in new[] { -1, 1 })
             {
-                ArenaPart("ArenaBarrier", new Vector3(side * 4.7f, .38f, .7f), new Vector3(.15f, .76f, 17), ink, matchFixtures);
-                foreach (float z in new[] { -4f, 1f, 6f })
-                {
-                    var sign = ArenaText("SidelineBrand", "JUST SMASH", new Vector3(side * 4.58f, .43f, z), .065f, Color.white, matchFixtures);
-                    sign.transform.rotation = Quaternion.Euler(0, side < 0 ? -90 : 90, 0);
-                }
-                ArenaPart("HallWallLining", new Vector3(side * 9.78f, .72f, 0), new Vector3(.12f, 1.44f, 28), lining);
-                ArenaPart("HallLiningCap", new Vector3(side * 9.74f, 1.46f, 0), new Vector3(.20f, .04f, 28), steel);
+                var plaque = ArenaPart("ClubSign", new Vector3(side * 5.3f, .32f, side * 3.5f), new Vector3(.10f, .58f, 1.8f), ink, matchFixtures);
+                var sign = ArenaText("SidelineBrand", "JUST SMASH", plaque.position - Vector3.right * (side * .065f), .032f, Color.white, matchFixtures);
+                sign.transform.rotation = Quaternion.Euler(0, side < 0 ? -90 : 90, 0);
+                ArenaPart("HallWallLining", new Vector3(side * 16.78f, .72f, 0), new Vector3(.12f, 1.44f, 37.2f), lining);
+                ArenaPart("HallLiningCap", new Vector3(side * 16.74f, 1.46f, 0), new Vector3(.20f, .04f, 37.2f), steel);
                 for (int i = 0; i < 5; i++)
                 {
                     ArenaPart("CeilingLampHousing", new Vector3(side * 4.5f, 7.08f, -8 + i * 4), new Vector3(.46f, .12f, 1.6f), ink);
@@ -338,11 +391,12 @@ namespace JustSmash
             umpireArmRest = umpireArm.localRotation; umpireElbowRest = umpireElbow.localRotation;
             ArenaPart("JudgeSeat", new Vector3(4, .37f, -.25f), new Vector3(.65f, .12f, .65f), teal, matchFixtures);
             SeatedPerson("ServiceJudge", new Vector3(4, 0, -.25f), -90, matchFixtures);
-            ArenaPart("ArenaScoreboard", new Vector3(0, 3.15f, 15.2f), new Vector3(7.8f, 3.4f, .14f), ink);
-            arenaScore = ArenaText("ArenaScoreText", "JUST SMASH\nTUNGGAL PUTRA\n0     0", new Vector3(0, 3.15f, 15.10f), .12f, Color.white, GameObject.Find("ArenaScoreboard").transform);
-            arenaScore.transform.localPosition = new Vector3(0, 0, -.6f); arenaScore.transform.localScale = new Vector3(1 / 7.8f, 1 / 3.4f, 1 / .14f);
-            ArenaPart("VenueStripe", new Vector3(0, 1.9f, 15.85f), new Vector3(20, .14f, .03f), teal);
-            ArenaText("VenueName", "GELANGGANG JUST SMASH", new Vector3(0, 5.5f, 15.80f), .21f, new Color(.65f, .76f, .76f));
+            scoreBoard = ArenaPart("ArenaScoreboard", Vector3.zero, new Vector3(BoardWidth, BoardHeight, .14f), ink);
+            arenaScore = ArenaText("ArenaScoreText", "", new Vector3(0, 0, -.59f), .065f, Color.white, scoreBoard);
+            arenaScore.transform.localScale = new Vector3(1 / BoardWidth, 1 / BoardHeight, 1 / .14f);
+            SetArenaEnd(1);
+            ArenaPart("VenueStripe", new Vector3(0, 1.92f, 18.64f), new Vector3(13, .07f, .03f), teal);
+            ArenaText("VenueName", "GELANGGANG JUST SMASH", new Vector3(-8.6f, 3.2f, 18.60f), .075f, new Color(.49f, .59f, .59f));
             foreach (int side in new[] { -1, 1 })
             {
                 var bench = ArenaPart("PlayerBench", new Vector3(side * 4.1f, .38f, -6.7f), new Vector3(.5f, .12f, 1.6f), seats, matchFixtures);
@@ -356,18 +410,20 @@ namespace JustSmash
                 (MatchState == "Training" && (screen == GameScreen.Pause || screen == GameScreen.Settings ||
                     screen == GameScreen.Credits || screen == GameScreen.Confirm));
             bool matchVenue = !trainingVenue;
-            if (courtsideTribunes.activeSelf != matchVenue) courtsideTribunes.SetActive(matchVenue);
+            if (Match == null && !replaying) SetArenaEnd(1);
             if (matchFixtures.gameObject.activeSelf != matchVenue) matchFixtures.gameObject.SetActive(matchVenue);
-            int game = Match == null ? 0 : DisplayGameNumber;
-            int p0 = Match == null ? 0 : DisplayPoints(0);
-            int p1 = Match == null ? 0 : DisplayPoints(1);
-            string key = Match == null ? MatchTitle : game + ":" + p0 + ":" + p1 + ":" + Match.Games[0] + ":" + Match.Games[1];
+            var display = Presentation;
+            string key = Match != null ? display.Board : trainingVenue ? "LATIHAN" :
+                screen == GameScreen.Setup ? display.Discipline : "JUST SMASH";
             if (arenaMatch != Match) { arenaMatch = Match; arenaScoreKey = null; officialSignalUntil = 0; }
             if (key != arenaScoreKey)
             {
                 if (arenaScoreKey != null && Match != null) officialSignalUntil = Time.time + (Match.Winner >= 0 ? 5 : 1.5f);
                 arenaScoreKey = key;
-                arenaScore.text = "JUST SMASH\n" + (Match == null ? MatchTitle : "GAME " + game + "   " + Match.Games[0] + " : " + Match.Games[1]) + "\n" + (Match == null ? "0     0" : p0 + "     " + p1);
+                arenaScore.text = key;
+                arenaScore.characterSize = .065f;
+                var size = arenaScore.GetComponent<Renderer>().bounds.size;
+                if (size.x > 0 && size.y > 0) arenaScore.characterSize *= Mathf.Min(BoardWidth * .91f / size.x, BoardHeight * .92f / size.y);
             }
             if (Time.timeScale == 0 || replaying) return;
             float cheer = Mathf.Clamp01((officialSignalUntil - Time.time) * 2);

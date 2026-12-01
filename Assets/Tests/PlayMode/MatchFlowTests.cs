@@ -275,7 +275,15 @@ public class MatchFlowTests : PreferenceFixture
         Assert.That((string)header.GetValue(court), Does.StartWith("GAME 1"));
         Assert.That((float)endSign.GetValue(court), Is.EqualTo(1f));
         type.GetMethod("UpdateArena", flags).Invoke(court, null);
-        Assert.That(GameObject.Find("ArenaScoreboard").GetComponentInChildren<TextMesh>().text, Does.Contain("GAME 1").And.Contain("15     13"));
+        string board = GameObject.Find("ArenaScoreboard").GetComponentInChildren<TextMesh>().text;
+        Assert.That(board, Is.EqualTo("GAME 1\n15 : 13"));
+        var readModel = type.GetProperty("Presentation", flags);
+        Assert.That(readModel, Is.Not.Null, "The court and both score displays need the same reviewed game");
+        object presentation = readModel.GetValue(court);
+        object Value(string property) => presentation.GetType().GetProperty(property).GetValue(presentation);
+        Assert.That(Value("Board"), Is.EqualTo(board)); Assert.That(Value("GameNumber"), Is.EqualTo(1));
+        Assert.That(Value("Server"), Is.EqualTo(0)); Assert.That(Value("PointA"), Is.EqualTo(15));
+        Assert.That(Value("PointB"), Is.EqualTo(13)); Assert.That(Value("GamesA"), Is.EqualTo(1));
 
         type.GetMethod("ContinuePoint", flags).Invoke(court, new object[] { 3f });
         Assert.That(type.GetField("replaying", flags).GetValue(court), Is.True);

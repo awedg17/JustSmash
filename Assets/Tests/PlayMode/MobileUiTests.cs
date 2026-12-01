@@ -16,7 +16,9 @@ public class MobileUiTests : PreferenceFixture
     void Click(string action)
     {
         var rect = (Rect)type.GetMethod("UiActionRect").Invoke(court, new object[] { action });
-        Assert.That(rect.width, Is.GreaterThanOrEqualTo(48), action + " on " + Get<string>("ScreenName"));
+        var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+        float minimum = canvas == null ? 48 : 48 * canvas.scaleFactor / (float)type.GetField("uiScale", Hidden).GetValue(court);
+        Assert.That(rect.width, Is.GreaterThanOrEqualTo(minimum - .01f), action + " on " + Get<string>("ScreenName"));
         type.GetMethod("PointerDown", Hidden).Invoke(court, new object[] { 81, rect.center });
         type.GetMethod("PointerUp", Hidden).Invoke(court, new object[] { 81 });
     }
@@ -26,6 +28,126 @@ public class MobileUiTests : PreferenceFixture
         yield return SceneManager.LoadSceneAsync("Boot"); yield return null;
         type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("JustSmash.CourtPrototype")).First(t => t != null);
         court = UnityEngine.Object.FindFirstObjectByType(type);
+    }
+    [TestCase(360), TestCase(320)] public void MatchHudDpAnchorsKeepContextInSixthCell(int h)
+    {
+        var host = Type.GetType("JustSmash.CourtPrototype, Assembly-CSharp", true);
+        var cells = (Rect[])host.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(640, h) });
+        Assert.That(cells[0], Is.EqualTo(new Rect(16, h - 128, 112, 112)), "Joystick in safe-content dp");
+        for (int i = 0; i < 6; i++)
+            Assert.That(cells[i + 1], Is.EqualTo(new Rect(488 + (i % 2) * 72, h - 200 + (i / 2) * 64, 64, 56)), "Cell " + i);
+        Assert.That(cells[7], Is.EqualTo(cells[6]), "Servis replaces Lompat; it never covers another live target");
+    }
+    [Test] public void MatchHudPhysicalBoundsMapBackToRawPointerAtBothInsets()
+    {
+        var host = Type.GetType("JustSmash.CourtPrototype, Assembly-CSharp",true);
+        var layout = host.Assembly.GetType("JustSmash.MatchHudLayout",true);
+        var convert = layout.GetMethod("ToInputRect",BindingFlags.Public | BindingFlags.Static);
+        Assert.That(convert,Is.Not.Null,"Visible target must have one screen-pixel to court-input conversion");
+        foreach (int h in new[] { 320,360 }) foreach (float scale in new[] { 1f,1.3f })
+        foreach (float density in new[] { 1.5f,2.75f }) foreach (int left in new[] { 0,32 })
+        {
+            var area = new Rect(left*density,4*density,640*density,h*density);
+            float rawScale = Mathf.Min(area.width/1280f,area.height/720f);
+            float labelWidth = scale == 1 ? 50.8f : 66f; // Measured Inter SemiBold advance at 14/18.2 sp.
+            object model = Activator.CreateInstance(layout,new object[]{new Vector2(640,h),scale,labelWidth});
+            float w = scale == 1 ? 64 : 78;
+            for (int i=0; i<6; i++)
+            {
+                var dp = (Rect)layout.GetMethod("Cell").Invoke(model,new object[]{i});
+                Rect expected = new Rect(624-2*w-8+(i%2)*(w+8),h-200+(i/2)*64,w,56);
+                Assert.That(dp,Is.EqualTo(expected));
+                var px = new Rect(area.x+dp.x*density,area.yMax-dp.yMax*density,dp.width*density,dp.height*density);
+                var actual = (Rect)convert.Invoke(null,new object[]{px,area,rawScale});
+                Assert.That(Vector2.Distance(actual.center,expected.center*density/rawScale),Is.LessThan(.002f));
+                Assert.That(Vector2.Distance(actual.size,expected.size*density/rawScale),Is.LessThan(.002f));
+            }
+        }
+    }
+    [UnityTest] public IEnumerator MatchHudUsesVisibleBoundsAtLargeTextAndCutouts()
+    {
+        if (!Application.isBatchMode) yield return CaptureAt1280x720();
+        yield return Boot(); Click("Main"); Click("Mulai"); Click("Teruskan"); Click("Teruskan"); Call("Serve", false);
+        yield return null;
+        ((Behaviour)court).enabled = false; // Freeze simulation only. The actual overlay Canvas still renders.
+        var hud = ((Component)court).GetComponentInChildren<Canvas>();
+        Assert.That(hud, Is.Not.Null, "Playing must instantiate the player HUD, not just calculate rectangles");
+        var view = hud.GetComponent("MatchHudPresenter"); Assert.That(view, Is.Not.Null);
+        Assert.That(hud.GetComponent("GraphicRaycaster"), Is.Null);
+        var safe = hud.transform.Find("Safe"); var pixels = new Vector2Int(Screen.width, Screen.height);
+        Rect Px(Transform t)
+        {
+            var c = new Vector3[4]; ((RectTransform)t).GetWorldCorners(c);
+            return Rect.MinMaxRect(c[0].x, c[0].y, c[2].x, c[2].y);
+        }
+        Component Label(Transform t) => t.GetComponent("TextMeshProUGUI");
+        object Prop(Component c, string s) => c.GetType().GetProperty(s).GetValue(c);
+        void Near(Rect r, Rect expected, string id)
+        {
+            Assert.That(Vector2.Distance(r.min, expected.min), Is.LessThan(.05f), id + " origin");
+            Assert.That(Vector2.Distance(r.size, expected.size), Is.LessThan(.05f), id + " size");
+        }
+        var match = Get<object>("Match"); var points = (int[])match.GetType().GetField("Points").GetValue(match);
+        string longName = "Aditya Muhammad Pradana Wijaya Nugraha";
+        var rows = new System.Collections.Generic.List<string> { "heightDp,fontScale,notch,safePixels,pxPerDp,columnDp,scoreDp,pauseDp,stickDp" };
+        var names = new[] { "Smash", "Lob", "Drop", "Net", "Lift", "Context" };
+        foreach (int h in new[] { 360, 320 }) foreach (float scale in new[] { 1f, 1.3f }) foreach (bool left in new[] { true, false })
+        {
+            float d = Mathf.Min(pixels.x / 672f, pixels.y / (h + 8f));
+            var area = new Rect(left ? 32 * d : 0, 4 * d, 640 * d, h * d);
+            view.GetType().GetMethod("ApplyViewport", Hidden).Invoke(view, new object[] { area, pixels, d, scale });
+            Rect Dp(Rect r) => new Rect((r.xMin-area.xMin)/d, (area.yMax-r.yMax)/d, r.width/d, r.height/d);
+            Rect CourtToPx(Rect r)
+            {
+                float s = (float)type.GetField("uiScale", Hidden).GetValue(court);
+                return new Rect(Screen.safeArea.xMin+r.x*s, Screen.safeArea.yMax-r.yMax*s, r.width*s, r.height*s);
+            }
+            Near(Dp(Px(safe.Find("Pause"))), new Rect(576,12,48,48), "Pause");
+            Near(Px(safe.Find("Pause")), CourtToPx((Rect)Call("UiActionRect", "Pause")), "Pause hitbox");
+            Near(Dp(Px(safe.Find("Stick"))), new Rect(16,h-128,112,112), "Stick");
+            Near(Px(safe.Find("Stick")), CourtToPx((Rect)type.GetProperty("StickRect", Hidden).GetValue(court)), "Stick hitbox");
+            float w = Dp(Px(safe.Find(names[0]))).width;
+            if (scale == 1) Assert.That(w, Is.EqualTo(64).Within(.02f));
+            else Assert.That(w, Is.GreaterThan(64), "Widen for Inter, never shrink Lompat");
+            for (int i = 0; i < names.Length; i++)
+            {
+                var t = safe.Find(names[i]); var px = Px(t); var r = Dp(px); var label = Label(t.Find("Label"));
+                Assert.That(t.gameObject.activeInHierarchy, Is.True, names[i]);
+                Near(r, new Rect(624-(2*w+8)+i%2*(w+8), h-200+i/2*64, w,56), names[i]);
+                var hit = i == 5 ? (Rect)type.GetProperty("JumpRect", Hidden).GetValue(court)
+                    : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i });
+                Near(CourtToPx(hit), px, names[i] + " hitbox");
+                Assert.That(Prop(label,"text"), Is.EqualTo(i == 5 ? "Lompat" : names[i]));
+                Assert.That((float)Prop(label,"fontSize"), Is.EqualTo(14*scale).Within(.01f));
+                Assert.That(Prop(label,"enableAutoSizing"), Is.False);
+                Assert.That((float)Prop(label,"preferredWidth") + 12, Is.LessThanOrEqualTo(w+.02f));
+                Assert.That(((UnityEngine.Object)Prop(label,"font")).name, Is.EqualTo("Inter-SemiBold SDF"));
+            }
+            var score = safe.Find("Score"); Rect card = Px(score); var row = score.Find("Points0"); Rect cell = Px(row);
+            if (scale == 1) Near(Dp(card), new Rect(12,12,188,84), "Score");
+            foreach (int n in new[] {9,10})
+            {
+                points[0] = n; type.GetMethod("LateUpdate", Hidden).Invoke(court,null); Canvas.ForceUpdateCanvases();
+                Assert.That(Prop(Label(row),"text"), Is.EqualTo(n.ToString())); Near(Px(row),cell,"fixed score cell"); Near(Px(score),card,"card");
+            }
+            // Synthetic long name at the presenter boundary; the real score above came through the court.
+            view.GetType().GetMethod("Score",Hidden).Invoke(view,new object[] { 1,0,0,0,"Kamu",longName,10,0,1f,"" });
+            var nameLabel = Label(score.Find("Name1")); Assert.That(Prop(nameLabel,"text"), Is.EqualTo(longName));
+            Assert.That(Prop(nameLabel,"overflowMode").ToString(), Is.EqualTo("Ellipsis")); Assert.That(Prop(nameLabel,"enableAutoSizing"), Is.False);
+            Assert.That(Px(score.Find("Name1")).xMax, Is.LessThan(Px(score.Find("Points1")).xMin));
+            string inset = left ? "left" : "right";
+            rows.Add(string.Join(",",h,scale,inset,area.ToString("F1").Replace(',', ';'),d,w,Dp(card).height,Dp(Px(safe.Find("Pause"))).height,Dp(Px(safe.Find("Stick"))).width));
+            if (!Application.isBatchMode)
+            {
+                yield return new WaitForEndOfFrame(); var frame = ScreenCapture.CaptureScreenshotAsTexture();
+                try { System.IO.File.WriteAllBytes(EvidenceDirectory + $"/match-{h}-{Mathf.RoundToInt(scale*100)}-{inset}.png",frame.EncodeToPNG()); }
+                finally { UnityEngine.Object.Destroy(frame); }
+            }
+            var opaque = new Rect[11]; int count = (int)Call("GetMatchHudScreenBounds", opaque);
+            foreach (string id in names.Concat(new[] { "Score", "Stamina", "Pause", "Stick" }))
+                Assert.That(opaque.Take(count).Any(r => Vector2.Distance(r.min,Px(safe.Find(id)).min)<.05f && Vector2.Distance(r.size,Px(safe.Find(id)).size)<.05f), Is.True, "camera omitted " + id);
+        }
+        System.IO.File.WriteAllLines(EvidenceDirectory+"/match-hud-bounds.csv",rows);
     }
     [UnityTest, Category("Capture")] public IEnumerator FirstMatchHudAvoidsColdGlyphFrameHitch()
     {
@@ -60,7 +182,7 @@ public class MobileUiTests : PreferenceFixture
     {
         Assert.That(Application.isBatchMode, Is.False); yield return CaptureAt1280x720(); yield return Boot();
         var rows = new System.Collections.Generic.List<string> { "format,end,state,file,width,height,actors,fieldOfView" };
-        var guides = new System.Collections.Generic.List<string> { "file,control,cyanInterior,cyanVisible" };
+        var guides = new System.Collections.Generic.List<string> { "file,control,goldInterior,goldInGaps" };
         int obstructed = 0;
         foreach (bool doubles in new[] { false, true }) foreach (bool swapped in new[] { false, true })
         {
@@ -90,25 +212,30 @@ public class MobileUiTests : PreferenceFixture
                         var pixels = image.GetPixels32();
                         float scale = (float)type.GetField("uiScale", Hidden).GetValue(court);
                         Vector2 origin = (Vector2)type.GetProperty("UiOrigin", Hidden).GetValue(court);
-                        int Cyan(Rect rect)
+                        int Gold(Rect rect)
                         {
                             int count = 0;
                             for (int y = Mathf.CeilToInt(origin.y + rect.yMin * scale); y < origin.y + rect.yMax * scale; y++)
                             for (int x = Mathf.CeilToInt(origin.x + rect.xMin * scale); x < origin.x + rect.xMax * scale; x++)
                             {
                                 Color32 color = pixels[(image.height - 1 - y) * image.width + x];
-                                if (color.r < 80 && color.g > 160 && color.b > 160) count++;
+                                if (Math.Abs(color.r-232) <= 4 && Math.Abs(color.g-200) <= 4 && Math.Abs(color.b-91) <= 4) count++;
                             }
                             return count;
                         }
-                        float width = (float)type.GetProperty("UiWidth", Hidden).GetValue(court), height = (float)type.GetProperty("UiHeight", Hidden).GetValue(court);
-                        int visible = Cyan(new Rect(width - 324, height - 310, 292, 274));
-                        Assert.That(visible, Is.GreaterThan(25), "Held guide disappeared instead of staying behind labels");
-                        for (int i = 0; i < 6; i++)
+                        Rect Cell(int i) => i == 5 ? jump : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i });
+                        Rect cluster = Rect.MinMaxRect(Cell(0).xMin,Cell(0).yMin,jump.xMax,jump.yMax);
+                        var cells = Enumerable.Range(0,6).Select(Cell).ToArray();
+                        int visible = Gold(cluster) - cells.Sum(Gold);
+                        Assert.That(visible, Is.GreaterThan(25), "Held guide must remain visible between occupied cells");
+                        for (int i = 0; i < cells.Length; i++)
                         {
-                            Rect rect = i == 5 ? jump : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i });
-                            int covered = Cyan(new Rect(rect.x + 15, rect.y + 15, rect.width - 30, rect.height - 30));
-                            guides.Add(string.Join(",", file, i, covered, visible)); obstructed += covered;
+                            // Jump itself has a pressed gold face; its dark label must remain rendered on top.
+                            var r = cells[i]; Rect interior = new Rect(r.x+5/scale,r.y+5/scale,r.width-10/scale,r.height-10/scale);
+                            int gold = Gold(interior);
+                            if (i == 5) Assert.That(gold,Is.LessThan(Mathf.FloorToInt(interior.width*scale)*Mathf.FloorToInt(interior.height*scale)-12),"Jump label missing");
+                            else obstructed += gold;
+                            guides.Add(string.Join(",",file,i,gold,visible));
                         }
                     }
                 }
@@ -154,23 +281,23 @@ public class MobileUiTests : PreferenceFixture
                 try
                 {
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + ".png", image.EncodeToPNG());
-                    float scale = (float)type.GetField("uiScale", Hidden).GetValue(court);
-                    Vector2 origin = (Vector2)type.GetProperty("UiOrigin", Hidden).GetValue(court);
-                    var pixels = image.GetPixels32();
-                    Color32 Pixel(float x, float y) => pixels[(image.height - 1 - Mathf.RoundToInt(origin.y + y * scale)) * image.width + Mathf.RoundToInt(origin.x + x * scale)];
-                    Color32 background = Pixel(30, 40), foreground = (Color32)((GUIStyle)type.GetField("smallStyle", Hidden).GetValue(court)).normal.textColor;
-                    bool Same(Color32 a, Color32 b) => Math.Abs(a.r-b.r) <= 1 && Math.Abs(a.g-b.g) <= 1 && Math.Abs(a.b-b.b) <= 1;
-                    int y = Mathf.RoundToInt(origin.y + 40 * scale), x = Mathf.RoundToInt(origin.x + 30 * scale);
-                    while (y < origin.y + 220 * scale && Same(pixels[(image.height - 1 - y) * image.width + x], background)) y++;
-                    float panelHeight = (y - origin.y) / scale - 24;
-                    float Linear(float c) => c <= .04045f ? c / 12.92f : Mathf.Pow((c + .055f) / 1.055f, 2.4f);
-                    float Luminance(Color32 c) => .2126f * Linear(c.r / 255f) + .7152f * Linear(c.g / 255f) + .0722f * Linear(c.b / 255f);
-                    float a = Luminance(background), b = Luminance(foreground), contrast = (Mathf.Max(a,b) + .05f) / (Mathf.Min(a,b) + .05f);
+                    var canvas = ((Component)court).GetComponentInChildren<Canvas>(); var score = (RectTransform)canvas.transform.Find("Safe/Score");
+                    var header = score.Find("Game").GetComponent("TextMeshProUGUI"); var c = new Vector3[4]; score.GetWorldCorners(c);
+                    Color32 background = image.GetPixel(Mathf.RoundToInt(c[0].x+2*canvas.scaleFactor),Mathf.RoundToInt(c[0].y+2*canvas.scaleFactor));
+                    Color32 foreground = (Color)header.GetType().GetProperty("color").GetValue(header);
+                    float panelHeight = (c[2].y-c[0].y)/canvas.scaleFactor;
+                    float Linear(float v) => v <= .04045f ? v/12.92f : Mathf.Pow((v+.055f)/1.055f,2.4f);
+                    float Lum(Color32 v) => .2126f*Linear(v.r/255f)+.7152f*Linear(v.g/255f)+.0722f*Linear(v.b/255f);
+                    float a=Lum(background), b=Lum(foreground), contrast=(Mathf.Max(a,b)+.05f)/(Mathf.Min(a,b)+.05f);
                     rows.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10:R},{11:R},{12}.png", size.x,size.y,doubles ? "doubles" : "singles",swapped ? "far" : "near",state,game,points[0],points[1],games[0],games[1],panelHeight,contrast,key));
-                    if (panelHeight > 133) failures.Add(key + "/panel height " + panelHeight + " exceeds compact 132+1 raster tolerance");
-                    if (contrast < 4.5f) failures.Add(key + "/text contrast " + contrast + " below 4.5");
-                    var header = type.GetProperty("HudScoreHeader", Hidden);
-                    if (header == null || (string)header.GetValue(court) != "GAME " + game + " / " + Get<string>("Difficulty")) failures.Add(key + "/explicit game header missing");
+                    if (Mathf.Abs(panelHeight-84)>.1f) failures.Add(key+"/scorecard dp height "+panelHeight);
+                    if (contrast<4.5f) failures.Add(key+"/header contrast "+contrast);
+                    Assert.That(header.GetType().GetProperty("text").GetValue(header),Is.EqualTo($"Game {game}   ·   {games[0]} : {games[1]}"));
+                    for (int side=0; side<2; side++)
+                    {
+                        var digit=score.Find("Points"+side).GetComponent("TextMeshProUGUI");
+                        Assert.That(digit.GetType().GetProperty("text").GetValue(digit),Is.EqualTo(points[side].ToString()));
+                    }
                 }
                 finally { UnityEngine.Object.Destroy(image); }
             }
@@ -210,18 +337,28 @@ public class MobileUiTests : PreferenceFixture
                 Time.timeScale = 0; yield return null; yield return new WaitForEndOfFrame();
                 string snapshot = (string)Call("CaptureMatch");
                 string key = size.x + "x" + size.y + (doubles ? "-doubles" : "-singles") + (swapped ? "-far-" : "-near-") + state;
-                var style = (GUIStyle)type.GetField("smallStyle", Hidden).GetValue(court); Color foreground = style.normal.textColor;
+                var style = (GUIStyle)type.GetField("smallStyle", Hidden).GetValue(court); Color legacyInk = style.normal.textColor;
+                var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+                Component TextAt(string path) => canvas == null ? null : canvas.transform.Find(path).GetComponent("TextMeshProUGUI");
+                var energyText = TextAt("Safe/Stamina/Label"); var noticeText = TextAt("Safe/Notice/Label");
+                Color ReadInk(Component t) => t == null ? legacyInk : (Color)t.GetType().GetProperty("color").GetValue(t);
+                var energyInk = ReadInk(energyText); var noticeInk = ReadInk(noticeText);
+                void Ink(Color energyColor, Color noticeColor)
+                {
+                    if (canvas == null) style.normal.textColor = energyColor;
+                    else { energyText.GetType().GetProperty("color").SetValue(energyText,energyColor); noticeText.GetType().GetProperty("color").SetValue(noticeText,noticeColor); }
+                }
                 var image = ScreenCapture.CaptureScreenshotAsTexture(); Texture2D background = null, blackMask = null, whiteMask = null;
                 try
                 {
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + ".png", image.EncodeToPNG());
-                    style.normal.textColor = Color.clear; yield return null; yield return new WaitForEndOfFrame();
+                    Ink(Color.clear,Color.clear); yield return null; yield return new WaitForEndOfFrame();
                     background = ScreenCapture.CaptureScreenshotAsTexture();
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + "-background.png", background.EncodeToPNG());
                     // Mask comes from opposite text colors, never from foreground/background contrast.
-                    style.normal.textColor = Color.black; yield return null; yield return new WaitForEndOfFrame();
+                    Ink(Color.black,Color.black); yield return null; yield return new WaitForEndOfFrame();
                     blackMask = ScreenCapture.CaptureScreenshotAsTexture();
-                    style.normal.textColor = Color.white; yield return null; yield return new WaitForEndOfFrame();
+                    Ink(Color.white,Color.white); yield return null; yield return new WaitForEndOfFrame();
                     whiteMask = ScreenCapture.CaptureScreenshotAsTexture();
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + "-mask-black.png", blackMask.EncodeToPNG());
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + "-mask-white.png", whiteMask.EncodeToPNG());
@@ -233,7 +370,12 @@ public class MobileUiTests : PreferenceFixture
                     {
                         if (region == "notice" && state == "rally") continue;
                         Rect rect = region == "energy" ? new Rect(216,158,160,32) : (Rect)type.GetProperty("HudNoticeRect", Hidden).GetValue(court);
-                        int count = 0; float minimum = 100, fg = Luminance(foreground);
+                        if (canvas != null)
+                        {
+                            var c = new Vector3[4]; ((RectTransform)(region == "energy" ? energyText : noticeText).transform).GetWorldCorners(c);
+                            rect = Rect.MinMaxRect((c[0].x-origin.x)/scale,(Screen.height-c[2].y-origin.y)/scale,(c[2].x-origin.x)/scale,(Screen.height-c[0].y-origin.y)/scale);
+                        }
+                        int count = 0; float minimum = 100, fg = Luminance(region == "energy" ? energyInk : noticeInk);
                         for (int y = Mathf.CeilToInt(origin.y + rect.yMin * scale); y < origin.y + rect.yMax * scale; y++)
                         for (int x = Mathf.CeilToInt(origin.x + rect.xMin * scale); x < origin.x + rect.xMax * scale; x++)
                         {
@@ -246,7 +388,7 @@ public class MobileUiTests : PreferenceFixture
                     }
                     Assert.That(Call("CaptureMatch"), Is.EqualTo(snapshot), "HUD rendering must not mutate simulation");
                 }
-                finally { style.normal.textColor = foreground; UnityEngine.Object.Destroy(image); if (background != null) UnityEngine.Object.Destroy(background); if (blackMask != null) UnityEngine.Object.Destroy(blackMask); if (whiteMask != null) UnityEngine.Object.Destroy(whiteMask); Time.timeScale = 1; }
+                finally { Ink(energyInk,noticeInk); UnityEngine.Object.Destroy(image); if (background != null) UnityEngine.Object.Destroy(background); if (blackMask != null) UnityEngine.Object.Destroy(blackMask); if (whiteMask != null) UnityEngine.Object.Destroy(whiteMask); Time.timeScale = 1; }
             }
         }
         System.IO.File.WriteAllLines(EvidenceDirectory + "/hud-contrast.csv", rows);
@@ -402,11 +544,11 @@ public class MobileUiTests : PreferenceFixture
                 Vector2 expected = (Vector2)type.GetProperty("DefaultStickCenter", Hidden).GetValue(court);
                 float error = Vector2.Distance(stick.center, expected); maximum = Mathf.Max(maximum, error);
                 float w = (float)type.GetProperty("UiWidth", Hidden).GetValue(court), h = (float)type.GetProperty("UiHeight", Hidden).GetValue(court);
-                var rects = (Rect[])type.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(w, h) });
+                var trainingRect = type.GetMethod("TrainingControlRect", BindingFlags.Static | BindingFlags.NonPublic);
                 for (int i = 1; i <= 6; i++)
                 {
                     Rect actual = i == 6 ? (Rect)type.GetProperty("JumpRect", Hidden).GetValue(court) : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i - 1 });
-                    Assert.That(actual, Is.EqualTo(rects[i]), "Drawn controls and input rectangles differ");
+                    Assert.That(actual, Is.EqualTo((Rect)trainingRect.Invoke(null,new object[] { i,new Vector2(w,h) })), "Training draw and input differ");
                     Assert.That(actual.xMin >= 0 && actual.yMin >= 0 && actual.xMax <= w && actual.yMax <= h, Is.True);
                 }
                 yield return new WaitForEndOfFrame();
@@ -475,13 +617,17 @@ public class MobileUiTests : PreferenceFixture
                     try { System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + ".png", image.EncodeToPNG()); }
                     finally { UnityEngine.Object.Destroy(image); }
                     float width = (float)type.GetProperty("UiWidth", Hidden).GetValue(court), height = (float)type.GetProperty("UiHeight", Hidden).GetValue(court);
-                    var controls = (Rect[])type.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(width, height) });
+                    var bounds = new Rect[11]; int n = (int)Call("GetMatchHudScreenBounds",bounds);
+                    Assert.That(n, Is.GreaterThanOrEqualTo(10), "Score, stamina, pause, stick and six rally cells");
+                    Rect AsCanvas(Rect r) => new Rect(r.x*width/Screen.width,(Screen.height-r.yMax)*height/Screen.height,
+                        r.width*width/Screen.width,r.height*height/Screen.height);
+                    var controls = bounds.Take(n).Select(AsCanvas).ToArray();
                     void Record(string subject, Vector3[] points, bool body)
                     {
                         var projected = points.Select(camera.WorldToViewportPoint).ToArray();
                         float minX = projected.Min(p => p.x), maxX = projected.Max(p => p.x), minY = projected.Min(p => p.y), maxY = projected.Max(p => p.y);
                         var rect = Rect.MinMaxRect(minX * width, (1 - maxY) * height, maxX * width, (1 - minY) * height);
-                        int overlap = body ? controls.Take(7).Count(r => r.Overlaps(rect)) : 0;
+                        int overlap = body ? controls.Count(r => r.Overlaps(rect)) : 0;
                         rows.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},{5},{6:R},{7:R},{8:R},{9:R},{10},{11}.png", size.x, size.y, doubles ? "doubles" : "singles", swapped ? "far" : "near", state, subject, minX, minY, maxX, maxY, overlap, key));
                         if (projected.Any(p => p.z <= 0) || minX < .02f || maxX > .98f || minY < .02f || maxY > .98f) failures.Add(key + "/" + subject + " outside 2% viewport margin");
                         if (overlap > 0) failures.Add(key + "/" + subject + " intersects control bounds");
@@ -511,7 +657,7 @@ public class MobileUiTests : PreferenceFixture
                             }
                             return true;
                         }
-                        int overlap = controls.Take(7).Count(Intersects);
+                        int overlap = controls.Count(Intersects);
                         rows.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},line-{5},{6:R},{7:R},{8:R},{9:R},{10},{11}.png", size.x, size.y, doubles ? "doubles" : "singles", swapped ? "far" : "near", state, line.name, corners.Min(p => p.x) / width, 1 - corners.Max(p => p.y) / height, corners.Max(p => p.x) / width, 1 - corners.Min(p => p.y) / height, overlap, key));
                         if (overlap > 0) failures.Add(key + "/" + line.name + " intersects control bounds with 3-unit margin");
                     }
@@ -945,7 +1091,9 @@ public class MobileUiTests : PreferenceFixture
                 Assert.That(r.yMin, Is.GreaterThanOrEqualTo(0), state + actions[i]);
                 Assert.That(r.xMax, Is.LessThanOrEqualTo(w), state + actions[i]);
                 Assert.That(r.yMax, Is.LessThanOrEqualTo(h), state + actions[i]);
-                Assert.That(r.height, Is.GreaterThanOrEqualTo(64), state + actions[i]);
+                var activeCanvas = ((Component)court).GetComponentInChildren<Canvas>();
+                float minHeight = activeCanvas == null ? 64 : 48 * activeCanvas.scaleFactor / (float)type.GetField("uiScale", Hidden).GetValue(court);
+                Assert.That(r.height, Is.GreaterThanOrEqualTo(minHeight - .001f), state + actions[i]);
                 for (int j = i + 1; j < rects.Length; j++) Assert.That(r.Overlaps(rects[j]), Is.False, state + ": " + actions[i] + "/" + actions[j]);
             }
             var image = ScreenCapture.CaptureScreenshotAsTexture();
@@ -969,8 +1117,9 @@ public class MobileUiTests : PreferenceFixture
                 for (int i = 0; i < 10 && (Screen.width != resolution.x || Screen.height != resolution.y); i++) yield return null;
                 Assert.That(new Vector2Int(Screen.width, Screen.height), Is.EqualTo(resolution));
                 yield return Boot(); yield return Capture("01-home");
-                Click("Pengaturan"); yield return Capture("02-settings"); Click("Kembali");
+                Click("Pengaturan"); yield return Capture("02-settings");
                 Click("Kredit"); yield return Capture("03-credits"); Click("Kembali");
+                Assert.That(Get<string>("ScreenName"), Is.EqualTo("Settings")); Click("Kembali");
                 Click("Main"); Click("Tunggal"); yield return Capture("04-setup-singles");
                 Click("Ganda"); yield return Capture("05-setup-doubles"); Click("Mulai");
                 yield return Capture("06-warmup"); Click("Teruskan"); yield return Capture("07-ready"); Click("Teruskan");
@@ -1276,26 +1425,140 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(player.forward.z, Is.GreaterThan(.99f), "Training inherits menu pose");
         Assert.That(player.position.z, Is.EqualTo(-4).Within(.01f));
     }
-    [UnityTest] public IEnumerator ApprovedBlueMenuUsesDisplayTypeAndPreviewActionHierarchy()
+    IEnumerator AdvanceSeasonTo(int day)
+    {
+        Click("Lanjutkan simulasi");
+        float limit = Time.realtimeSinceStartup + 5f;
+        int Day() { var slot = Get<object>("ActiveCareer"); return (int)slot.GetType().GetField("day").GetValue(slot); }
+        while (Day() < day && Time.realtimeSinceStartup < limit) yield return null;
+        Assert.That(Day(), Is.EqualTo(day));
+    }
+    [UnityTest] public IEnumerator HomeResumesSavedDoublesAndCareerFromTheirOwnSnapshot()
     {
         yield return Boot();
-        var main = (Rect)Call("UiActionRect", "Main");
-        Assert.That(main, Is.EqualTo(new Rect(46, 428, 354, 100)), "Approved main action must occupy lower-left comic composition");
-        var font = Resources.Load<Font>("Fonts/Anton-Regular");
-        Assert.That(font, Is.Not.Null, "Approved embeddable display font absent");
-        var blue = (Color)type.GetField("panelColor", Hidden).GetValue(court);
-        Assert.That(blue.b, Is.GreaterThan(.8f)); Assert.That(blue.r, Is.LessThan(.15f));
-        Assert.That((string)type.GetMethod("ActionLabel", Hidden).Invoke(court, new object[] { "Main" }), Is.EqualTo("MAIN"));
-        foreach (string action in new[] { "Main", "Latihan", "Pengaturan", "Kredit" })
+        string ButtonText(string path)
         {
-            var rect = (Rect)Call("UiActionRect", action);
-            Assert.That(rect.height, Is.GreaterThanOrEqualTo(64));
-            Assert.That(rect.xMax, Is.LessThanOrEqualTo(432));
-            Assert.That(rect.yMax, Is.LessThanOrEqualTo((float)type.GetProperty("UiHeight", Hidden).GetValue(court) - 24));
+            var label = ((Component)court).GetComponentInChildren<Canvas>().transform.Find("Safe/Panel/" + path + "/Label").GetComponent("TextMeshProUGUI");
+            return (string)label.GetType().GetProperty("text").GetValue(label);
         }
+        foreach (bool career in new[] { false, true })
+        {
+            if (career)
+            {
+                Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabKalender"); Click("Daftar Local Open");
+                yield return AdvanceSeasonTo(1); Click("Konfirmasi Local Open");
+                yield return AdvanceSeasonTo(3); Click("Main laga");
+            }
+            else { Click("Main"); Click("Ganda"); Click("Hard"); Click("Mulai"); }
+            Click("Teruskan"); Click("Teruskan");
+            type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 1 }); Call("NextPoint");
+            var m = Get<object>("Match"); var mt = m.GetType();
+            var points = (int[])((int[])mt.GetField("Points").GetValue(m)).Clone();
+            int server = (int)mt.GetField("Server").GetValue(m); string opponent = Get<string>("OpponentName");
+            string id = (string)type.GetField("careerMatchId", Hidden).GetValue(court);
+            var slot = Get<object>("ActiveCareer"); string slotId = slot == null ? null : (string)slot.GetType().GetField("v2Id", Hidden).GetValue(slot);
+            Click("Pause"); Click(career ? "Simpan & keluar" : "Simpan");
+            yield return Boot();
+            Assert.That(Get<object>("Match"), Is.Null, "Home must not start a match to present Resume");
+            Assert.That(ButtonText("Resume"), Is.EqualTo(career ? "Lanjutkan karier — perempat final" : "Lanjutkan tanding cepat"));
+            Assert.That(ButtonText("Career"), Is.EqualTo(career ? "Lanjutkan karier" : "Mulai karier"));
+            foreach (string key in new[] { "Karier", "Main", "Latihan" }) Assert.That(((Rect)Call("UiActionRect", key)).width, Is.Positive);
+            Click("Lanjut tersimpan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Pause")); Assert.That(Time.timeScale, Is.Zero);
+            m = Get<object>("Match"); Assert.That(mt.GetField("Points").GetValue(m), Is.EqualTo(points));
+            Assert.That(mt.GetField("Server").GetValue(m), Is.EqualTo(server)); Assert.That(Get<bool>("DoublesMode"), Is.EqualTo(!career));
+            Assert.That(Get<string>("OpponentName"), Is.EqualTo(opponent)); Assert.That(type.GetField("careerMatchId", Hidden).GetValue(court), Is.EqualTo(id));
+            if (career) { Assert.That(slotId, Is.Not.Null.And.Not.Empty); Assert.That(slot.GetType().GetField("v2Id", Hidden).GetValue(Get<object>("ActiveCareer")), Is.EqualTo(slotId)); }
+            Click("Lanjut"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+            if (!career) { Click("Pause"); Click("Menu"); Click("Ya"); }
+        }
+    }
+    [UnityTest] public IEnumerator HomeSafeAreaKeepsLabelsAndTargetsAtLargeText()
+    {
+        yield return Boot();
+        var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+        var presenter = canvas.GetComponent("HomePresenter");
+        var pixels = new Vector2Int(Screen.width, Screen.height);
+        var actions = new[] { "Safe/Panel/Career", "Safe/Panel/Exhibition", "Safe/Panel/Training", "Safe/Panel/Resume", "Safe/Settings" };
+        // Exercise the same component that drives the production prefab, with explicit Android density and cutouts.
+        presenter.GetType().GetMethod("Present", Hidden).Invoke(presenter, new object[] { true, "Lanjutkan karier — semifinal" });
+        foreach (int widthDp in new[] { 640, 720, 800 }) foreach (int heightDp in new[] { 320, 360 })
+        foreach (float scale in new[] { 1f, 1.3f }) foreach (bool notchLeft in new[] { false, true })
+        {
+            float density = Mathf.Min(pixels.x / (widthDp + 32f), pixels.y / (heightDp + 8f));
+            var area = new Rect(notchLeft ? 32 * density : 0, 4 * density, widthDp * density, heightDp * density);
+            presenter.GetType().GetMethod("ApplyViewport", Hidden).Invoke(presenter, new object[] { area, pixels, density, scale });
+            var rects = new System.Collections.Generic.List<Rect>();
+            foreach (string action in actions)
+            {
+                var target = (RectTransform)canvas.transform.Find(action); var corners = new Vector3[4]; target.GetWorldCorners(corners);
+                var r = Rect.MinMaxRect((corners[0].x - area.x) / density, (corners[0].y - area.y) / density,
+                    (corners[2].x - area.x) / density, (corners[2].y - area.y) / density);
+                Assert.That(r.xMin, Is.GreaterThanOrEqualTo(-.01f)); Assert.That(r.yMin, Is.GreaterThanOrEqualTo(-.01f));
+                Assert.That(r.xMax, Is.LessThanOrEqualTo(widthDp + .01f)); Assert.That(r.yMax, Is.LessThanOrEqualTo(heightDp + .01f));
+                Assert.That(Mathf.Min(r.width, r.height), Is.GreaterThanOrEqualTo(48 - .01f));
+                foreach (var other in rects)
+                    Assert.That(Mathf.Max(r.xMin - other.xMax, other.xMin - r.xMax, r.yMin - other.yMax, other.yMin - r.yMax), Is.GreaterThanOrEqualTo(8 - .01f), action);
+                rects.Add(r);
+                var label = target.Find("Label").GetComponent("TextMeshProUGUI"); var lt = label.GetType();
+                Assert.That((float)lt.GetProperty("fontSize").GetValue(label), Is.EqualTo((target.name == "Settings" ? 14 : 16) * scale).Within(.01f));
+                Assert.That((float)lt.GetProperty("preferredWidth").GetValue(label), Is.LessThanOrEqualTo(r.width + .01f), action);
+                Assert.That((float)lt.GetProperty("preferredHeight").GetValue(label), Is.LessThanOrEqualTo(r.height + .01f), action);
+            }
+        }
+    }
+    [UnityTest] public IEnumerator HomePrefabHasThreeLabeledDestinationsAndStartsDoubles()
+    {
+        yield return Boot();
+        var root = ((Component)court).GetComponentInChildren<Canvas>().transform;
+        Assert.That(Resources.Load<GameObject>("JustSmash/Home"), Is.Not.Null);
+        Assert.That(root.GetComponent("GraphicRaycaster"), Is.Null, "Court owns pointer sampling; no second raycaster");
+        var panel = root.Find("Safe/Panel");
+        Color Tint(Component c) => (Color)c.GetType().GetProperty("color").GetValue(c);
+        Assert.That(ColorUtility.ToHtmlStringRGB(Tint(panel.GetComponent("Image"))), Is.EqualTo("142536"));
+        Component Text(Transform t) => t.GetComponent("TextMeshProUGUI");
+        string Caption(Transform t) => (string)Text(t).GetType().GetProperty("text").GetValue(Text(t));
+        Font SourceFont(Transform t)
+        {
+            var sdf = Text(t).GetType().GetProperty("font").GetValue(Text(t));
+            return (Font)sdf.GetType().GetProperty("sourceFontFile").GetValue(sdf);
+        }
+        Assert.That(SourceFont(panel.Find("Title")), Is.SameAs(Resources.Load<Font>("Fonts/Anton-Regular")));
+        var keys = new[] { "Karier", "Main", "Latihan", "Pengaturan" };
+        var names = new[] { "Career", "Exhibition", "Training", "Settings" };
+        var labels = new[] { "Mulai karier", "Tanding cepat", "Latihan bebas", "Pengaturan" };
+        for (int i = 0; i < keys.Length; i++)
+        {
+            var button = i == 3 ? root.Find("Safe/Settings") : panel.Find(names[i]);
+            Assert.That(button.GetComponent("Button"), Is.Not.Null);
+            Assert.That(button.gameObject.activeInHierarchy, Is.True);
+            var label = button.Find("Label");
+            Assert.That(Caption(label), Is.EqualTo(labels[i]));
+            Assert.That(SourceFont(label), Is.SameAs(Resources.Load<Font>("Fonts/Inter/Inter-" + (i == 3 ? "Regular" : "SemiBold"))));
+            string fill = i == 0 ? "E8C85B" : "203B50";
+            Assert.That(ColorUtility.ToHtmlStringRGB(Tint(button.GetComponent("Image"))), Is.EqualTo(fill));
+            var corners = new Vector3[4]; ((RectTransform)button).GetWorldCorners(corners);
+            var bounds = Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+            Assert.That(bounds.width / root.GetComponent<Canvas>().scaleFactor, Is.GreaterThanOrEqualTo(48f - .01f));
+            Assert.That(bounds.height / root.GetComponent<Canvas>().scaleFactor, Is.GreaterThanOrEqualTo(48f - .01f));
+            Assert.That(bounds.xMin, Is.GreaterThanOrEqualTo(Screen.safeArea.xMin - .01f));
+            Assert.That(bounds.yMin, Is.GreaterThanOrEqualTo(Screen.safeArea.yMin - .01f));
+            Assert.That(bounds.xMax, Is.LessThanOrEqualTo(Screen.safeArea.xMax + .01f));
+            Assert.That(bounds.yMax, Is.LessThanOrEqualTo(Screen.safeArea.yMax + .01f));
+            Assert.That(((Rect)Call("UiActionRect", keys[i])).width, Is.GreaterThan(0));
+        }
+        Assert.That((Rect)Call("UiActionRect", "Kredit"), Is.EqualTo(Rect.zero));
+        Click("Karier"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSlots"));
+        Click("Kembali"); Click("Latihan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Training"));
+        Click("Pause"); Click("Menu"); Click("Pengaturan"); Click("Kredit");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Credits"));
+        type.GetMethod("HandleBack", Hidden).Invoke(court, null);
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Settings"));
+        Click("Kembali"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
         Click("Main"); Click("Ganda");
+        Assert.That(root.gameObject.activeInHierarchy, Is.False, "No Home canvas over legacy setup");
         Assert.That((Rect)Call("UiActionRect", "Mulai"), Is.EqualTo(new Rect(46, 568, 340, 78)));
         Click("Mulai"); Click("Teruskan"); Click("Teruskan");
+        Assert.That(Get<bool>("DoublesMode"), Is.True);
         Assert.That(Get<string>("FlowStage"), Is.EqualTo("Serving"));
         Assert.That(Get<bool>("Flying"), Is.False);
     }
@@ -1794,8 +2057,7 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(layout, Is.Not.Null, "Control layout still tied to 720px height");
         foreach (Vector2 size in new[] { new Vector2(1280, 720), new Vector2(2340 - 160, 1080 - 24), new Vector2(2400 - 160, 1080 - 24), new Vector2(960, 720) })
         {
-            float scale = (float)type.GetMethod("CanvasScale").Invoke(null, new object[] { size });
-            Vector2 canvas = size / scale;
+            Vector2 canvas = size / 2f; // Landscape fixture, 2 px/dp; runtime test checks measured DPI and cutouts.
             var rects = (Rect[])layout.Invoke(null, new object[] { canvas });
             Assert.That(rects.Length, Is.EqualTo(8), "Joystick, five shots, jump, serve");
             foreach (Rect rect in rects)
@@ -1805,8 +2067,8 @@ public class MobileUiTests : PreferenceFixture
                 Assert.That(rect.xMax, Is.LessThanOrEqualTo(canvas.x)); Assert.That(rect.yMax, Is.LessThanOrEqualTo(canvas.y));
             }
             for (int i = 0; i < 7; i++) for (int j = i + 1; j < 7; j++) Assert.That(rects[i].Overlaps(rects[j]), Is.False, i + "/" + j);
-            Assert.That(rects[0].center.y, Is.EqualTo(canvas.y - 132));
-            Assert.That(rects[6].y, Is.EqualTo(canvas.y - 116));
+            Assert.That(rects[0].yMax, Is.EqualTo(canvas.y - 16));
+            Assert.That(rects[6].yMax, Is.EqualTo(canvas.y - 16));
         }
     }
     [UnityTest] public IEnumerator LineReviewStaysInRightHudLaneAndUsesRealPointerAction()
@@ -1849,12 +2111,11 @@ public class MobileUiTests : PreferenceFixture
     }
     [UnityTest] public IEnumerator JumpLabelFitsSingleLineWithPadding()
     {
-        yield return Boot();
-        var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        var style = new GUIStyle { font = font, fontSize = 26, fontStyle = FontStyle.Bold };
-        float width = style.CalcSize(new GUIContent("Lompat")).x;
-        var rects = (Rect[])type.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(1280, 720) });
-        Assert.That(rects[6].width, Is.GreaterThanOrEqualTo(width + 16), "Lompat must fit one line with 8-unit side padding");
+        yield return Boot(); Call("StartMatch"); Call("AdvanceFlow"); Call("Serve",false); yield return null;
+        var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+        var cell = (RectTransform)canvas.transform.Find("Safe/Context"); var label = cell.Find("Label").GetComponent("TextMeshProUGUI");
+        Assert.That(label.GetType().GetProperty("text").GetValue(label),Is.EqualTo("Lompat"));
+        Assert.That(cell.rect.width, Is.GreaterThanOrEqualTo((float)label.GetType().GetProperty("preferredWidth").GetValue(label)+12-.01f));
     }
     [UnityTest] public IEnumerator MatchIdentityFollowsSetupArenaHudAndResult()
     {
@@ -1918,11 +2179,19 @@ public class MobileUiTests : PreferenceFixture
         var match = Get<object>("Match"); match.GetType().GetField("EndsSwapped").SetValue(match, true);
         Call("NextPoint"); yield return null;
         var camera = Camera.main.transform;
-        foreach (string name in new[] { "HallBackWall", "VenueName", "VenueStripe", "ArenaScoreboard" })
+        foreach (string name in new[] { "HallBackWall", "VenueName", "VenueStripe" })
         {
             var bounds = GameObject.Find(name).GetComponent<Renderer>().bounds;
             Assert.That(bounds.min.z, Is.GreaterThan(camera.position.z + .3f), name + " blocks court after change ends");
         }
+        var board = GameObject.Find("ArenaScoreboard").GetComponent<Renderer>();
+        var face = GameObject.Find("ArenaScoreText").transform;
+        var center = board.bounds.center;
+        Assert.That(face.IsChildOf(board.transform) && board.enabled, Is.True);
+        Assert.That(center.z * Mathf.Sign(camera.position.z), Is.LessThan(-6.7f), "Scoreboard belongs beyond far baseline");
+        Assert.That(Camera.main.WorldToViewportPoint(center).z, Is.GreaterThan(Camera.main.nearClipPlane));
+        Assert.That(Vector3.Dot(-face.forward, (camera.position - face.position).normalized), Is.GreaterThan(.8f), "Lettering must face camera");
+        Assert.That(Vector3.Dot(face.position - center, camera.position - center), Is.GreaterThan(0), "Text behind board");
         Click("Pause"); Click("Menu"); Click("Ya");
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
         Assert.That(Vector3.Distance(Camera.main.transform.position, homePosition), Is.LessThan(.01f), "Home keeps swapped-end camera");
@@ -2214,11 +2483,13 @@ public class MobileUiTests : PreferenceFixture
         Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
         byte[] original = System.IO.File.ReadAllBytes(CareerSlotPath);
         Click("Impor ke slot baru"); Click("Latihan atlet");
-        Click("Hapus slot");
+        Assert.That(((Rect)Call("UiActionRect", "Hapus slot")).width, Is.Zero, "Only the picker can delete a slot");
+        Click("Kembali"); Click("Opsi slot 3"); Click("Hapus slot");
         var label = type.GetMethod("CareerLabel", Hidden);
         Assert.That(label.Invoke(court, new object[] { "Konfirmasi hapus" }), Is.EqualTo("Hapus · Damar Putra"));
-        Click("Kembali"); Click("Latihan atlet");
-        Click("Hapus slot"); Click("Konfirmasi hapus");
+        Click("Kembali"); Click("Kembali");
+        Assert.That(((Rect)Call("UiActionRect", "Slot 3")).width, Is.Positive, "Cancel must not delete");
+        Click("Opsi slot 3"); Click("Hapus slot"); Click("Konfirmasi hapus");
         yield return Boot();
         Click("Karier");
         Assert.That(((Rect)Call("UiActionRect", "Slot 3")).width, Is.Zero);
@@ -2249,10 +2520,11 @@ public class MobileUiTests : PreferenceFixture
     [UnityTest] public IEnumerator CareerRegistrationLeavesDeadlineReachableAfterReload()
     {
         yield return Boot();
-        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("Open Kota");
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabKalender"); Click("Daftar Local Open");
+        yield return AdvanceSeasonTo(1);
         yield return Boot();
-        Click("Karier"); Click("Slot 3"); Click("TabRingkasan"); Click("Lewati pendaftaran");
-        Click("Main laga");
+        Click("Karier"); Click("Slot 3"); Click("Konfirmasi Local Open");
+        yield return AdvanceSeasonTo(3); Click("Main laga");
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
     }
 
@@ -2260,7 +2532,8 @@ public class MobileUiTests : PreferenceFixture
     {
         yield return Boot();
         Click("Karier"); Click("Tambah slot"); Click("Buat Atlet");
-        Click("Ubah nama slot");
+        Assert.That(((Rect)Call("UiActionRect", "Ubah nama slot")).width, Is.Zero);
+        Click("Kembali"); Click("Opsi slot 3"); Click("Ubah nama slot");
         type.GetField("careerSlotNameDraft", Hidden).SetValue(court, "  Musim pertama  ");
         Click("Simpan nama");
         yield return Boot();
@@ -2268,13 +2541,13 @@ public class MobileUiTests : PreferenceFixture
         var label = type.GetMethod("CareerLabel", Hidden);
         Assert.That(label.Invoke(court, new object[] { "Slot 3" }), Is.EqualTo("Slot 3 · Musim pertama"));
         Click("Slot 3");
-        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSummary"));
     }
 
     [UnityTest] public IEnumerator CareerPickerReopensGuidSlotWithOnlyBackup()
     {
         yield return Boot();
-        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("Latihan atlet");
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabAtlet"); Click("Latihan atlet");
         string folder = System.IO.Path.Combine(DataDirectory, "careers-v2");
         string primary = System.IO.Directory.GetFiles(folder, "*.json").Single();
         byte[] backup = System.IO.File.ReadAllBytes(primary + ".bak");
@@ -2284,7 +2557,7 @@ public class MobileUiTests : PreferenceFixture
         var slot = Get<object>("ActiveCareer");
         Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.Zero);
         Assert.That(System.IO.File.Exists(primary), Is.False, "Opening the slot must not write");
-        Click("Latihan atlet");
+        Click("TabAtlet"); Click("Latihan atlet");
         Assert.That(System.IO.File.Exists(primary), Is.True);
         Assert.That(System.IO.File.ReadAllBytes(primary + ".bak"), Is.EqualTo(backup));
     }
@@ -2293,7 +2566,7 @@ public class MobileUiTests : PreferenceFixture
     {
         yield return Boot();
         Click("Karier");
-        Click("Tambah slot"); Click("Buat Atlet"); Click("Latihan atlet"); Click("Kembali");
+        Click("Tambah slot"); Click("Buat Atlet"); Click("TabAtlet"); Click("Latihan atlet"); Click("Kembali"); Click("Kembali");
         Click("Tambah slot"); Click("Buat Atlet");
         var slot = Get<object>("ActiveCareer");
         Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.Zero);
@@ -2348,6 +2621,64 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
     }
 
+    [UnityTest] public IEnumerator CareerHaircutAndBandReachTheSameAthleteAfterReopening()
+    {
+        if (!Application.isBatchMode) yield return CaptureAt1280x720();
+        yield return Boot(); Click("Karier"); Click("Tambah slot"); Click("Ubah Penampilan");
+        Transform Head() => GameObject.Find("Player").transform.Find("AthleteVisual/Root/Hips/Spine/Spine1/Neck/Head");
+        void Look(bool parted, bool band)
+        {
+            var head = Head(); var hair = head.Find("CourtSidePart"); Assert.That(hair, Is.Not.Null, "Real haircut mesh must be bound");
+            Assert.That(hair.GetComponent<MeshRenderer>().enabled, Is.EqualTo(parted), "Cut on the visible athlete");
+            var original = GameObject.Find("Player").GetComponentsInChildren<SkinnedMeshRenderer>(true).Single(s => s.name.Contains("haircut"));
+            Assert.That(original.enabled, Is.EqualTo(!parted));
+            Assert.That(head.Find("Headband").gameObject.activeSelf, Is.EqualTo(band), "Band is a separate choice");
+        }
+        IEnumerator Frame(string name)
+        {
+            if (Application.isBatchMode) yield break;
+            yield return new WaitForEndOfFrame(); var shot = ScreenCapture.CaptureScreenshotAsTexture();
+            try { System.IO.File.WriteAllBytes(System.IO.Path.Combine(EvidenceDirectory, name + ".png"), shot.EncodeToPNG()); }
+            finally { UnityEngine.Object.Destroy(shot); }
+        }
+        void CheckPortrait()
+        {
+            var model = GameObject.Find("Player").transform.Find("AthleteVisual");
+            var pixels = new System.Collections.Generic.List<Vector2>();
+            void Project(Transform t, Mesh mesh) => pixels.AddRange(mesh.vertices.Select(v => (Vector2)Camera.main.WorldToScreenPoint(t.TransformPoint(v))));
+            var baked = new Mesh();
+            try
+            {
+                foreach (var skin in model.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s.enabled && (s.name.Contains("head2") || s.name.Contains("haircut"))))
+                { skin.BakeMesh(baked); Project(skin.transform, baked); }
+                var part = Head().Find("CourtSidePart");
+                if (part.GetComponent<MeshRenderer>().enabled) Project(part, part.GetComponent<MeshFilter>().sharedMesh);
+            }
+            finally { UnityEngine.Object.Destroy(baked); }
+            var safe = Screen.safeArea; float scale = (float)type.GetField("uiScale", Hidden).GetValue(court);
+            float top = (safe.yMax - pixels.Max(p => p.y)) / scale, chin = (safe.yMax - pixels.Min(p => p.y)) / scale;
+            Rect back = (Rect)Call("UiActionRect", "Kembali");
+            TestContext.WriteLine($"Head in preview: top={top:F1}, chin={chin:F1}, header ends at {back.yMax:F1} canvas px");
+            Assert.That(top, Is.GreaterThanOrEqualTo(back.yMax + 8), "Keep crown below header in face close-up");
+            Assert.That(chin - top, Is.GreaterThan(128), "Keep close-up large enough to compare cuts");
+            Assert.That(pixels.All(p => safe.Contains(p)), Is.True, "Entire hairstyle inside safe area");
+        }
+        Look(false, false); Click("Lihat wajah"); yield return Frame("klasik"); CheckPortrait();
+        Click("Gaya rambut"); Look(true, false); yield return Frame("belah-samping"); CheckPortrait();
+        Click("Putar"); CheckPortrait(); Click("Putar");
+        Click("Ikat kepala"); Look(true, true); Click("Gaya rambut"); Look(false, true);
+        Click("Gaya rambut"); Click("Simpan penampilan"); Click("Buat Atlet");
+        var slot = Get<object>("ActiveCareer"); var id = slot.GetType().GetField("v2Id", Hidden).GetValue(slot);
+        yield return Boot(); Click("Karier"); Click("Slot 3");
+        slot = Get<object>("ActiveCareer"); Assert.That(slot.GetType().GetField("v2Id", Hidden).GetValue(slot), Is.EqualTo(id));
+        Look(true, true);
+        Click("TabAtlet"); Click("Ubah Penampilan"); Click("Gaya rambut"); Click("Ikat kepala"); Look(false, false);
+        Click("Kembali"); Click("TabKalender"); Click("Daftar Local Open");
+        yield return AdvanceSeasonTo(1); Click("Konfirmasi Local Open"); yield return AdvanceSeasonTo(3); Click("Main laga");
+        Click("Teruskan"); Click("Teruskan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+        Assert.That(type.GetField("careerMatchId", Hidden).GetValue(court).ToString(), Does.Contain("/main/QF-"));
+        Look(true, true); yield return Frame("perempat-final");
+    }
     [UnityTest] public IEnumerator CareerFullPagesAndAppearanceSwatchesPersistAcrossScreens()
     {
         yield return Boot();
@@ -2364,7 +2695,7 @@ public class MobileUiTests : PreferenceFixture
 
         Click("Ubah Penampilan");
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerAppearance"));
-        Click("Wajah"); Click("Gaya rambut");
+        Click("Warna kulit"); Click("Gaya rambut"); Click("Ikat kepala");
         // Direct swatch click on "Warna kaus" index 2 (Marun).
         Rect kausRect = (Rect)Call("UiActionRect", "Warna kaus");
         float swatchX = kausRect.xMax - 16f - (4 * 24f + 3 * 6f) + 2 * 30f + 12f;
@@ -2380,7 +2711,7 @@ public class MobileUiTests : PreferenceFixture
         var playerVisual = GameObject.Find("Player").transform.Find("AthleteVisual");
         var headband = playerVisual.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Headband");
         Assert.That(headband, Is.Not.Null);
-        Assert.That(headband.gameObject.activeSelf, Is.True, "Hairstyle headband must stay visible in match");
+        Assert.That(headband.gameObject.activeSelf, Is.True, "The selected headband must stay visible in match");
 
         var career = Get<object>("ActiveCareer");
         var look = career.GetType().GetField("appearance").GetValue(career);
@@ -2449,7 +2780,7 @@ public class MobileUiTests : PreferenceFixture
         Click("TabRingkasan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSummary"));
         Click("TabAtlet"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerAthlete"));
         Click("Ubah Penampilan");
-        Click("Wajah"); Click("Gaya rambut"); Click("Warna kaus"); Click("Simpan penampilan");
+        Click("Warna kulit"); Click("Gaya rambut"); Click("Ikat kepala"); Click("Warna kaus"); Click("Simpan penampilan");
         Click("TabKalender"); Click("Open Kota"); Click("Main laga");
         for (int i = 0; i < 3 && Get<string>("FlowStage") != "Serving"; i++) Call("AdvanceFlow");
         var cm = Get<object>("Match"); var cmt = cm.GetType();

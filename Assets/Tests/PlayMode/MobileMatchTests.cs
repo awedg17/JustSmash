@@ -77,12 +77,17 @@ public class MobileMatchTests : PreferenceFixture
         court = UnityEngine.Object.FindFirstObjectByType(type);
         Directory.CreateDirectory(CaptureEvidence);
         var audio = Camera.main.gameObject.AddComponent<MobileGameAudio>(); audio.StartCapture(CaptureEvidence + "/audio-smoke.f32");
-        foreach (string action in new[] { "Home", "Pengaturan", "Kembali", "Kredit", "Kembali", "Main", "Mulai", "Pause", "Lanjut" })
+        foreach (var (action, screen) in new[] {
+            ("Home", "Home"), ("Pengaturan", "Settings"), ("Kredit", "Credits"),
+            ("Kembali", "Settings"), ("Kembali", "Home"), ("Main", "Setup"),
+            ("Mulai", "Playing"), ("Pause", "Pause"), ("Lanjut", "Playing") })
         {
             if (action != "Home") Click(action);
             yield return new WaitForEndOfFrame();
+            Assert.That(Get<string>("ScreenName"), Is.EqualTo(screen), action);
             var image = ScreenCapture.CaptureScreenshotAsTexture();
-            File.WriteAllBytes(CaptureEvidence + "/ui-" + Get<string>("ScreenName") + ".png", image.EncodeToPNG());
+            string suffix = action == "Kembali" || action == "Lanjut" ? "-" + action : "";
+            File.WriteAllBytes(Path.Combine(CaptureEvidence, "ui-" + screen + suffix + ".png"), image.EncodeToPNG());
             Debug.Log("[capture] " + image.width + "x" + image.height + " format=" + image.format);
             UnityEngine.Object.Destroy(image);
         }
@@ -266,7 +271,8 @@ public class MobileMatchTests : PreferenceFixture
     }
     [UnityTest, Timeout(1500000), Category("Capture")] public IEnumerator CaptureOneTimespeedMatchesWithGameAudio() => CaptureSinglesMatches(new[] { "Easy", "Normal", "Hard" });
     [UnityTest, Timeout(600000), Category("Capture")] public IEnumerator CaptureNormalSinglesWithGameAudio() => CaptureSinglesMatches(new[] { "Normal" });
-    IEnumerator CaptureSinglesMatches(string[] difficulties)
+    [UnityTest, Timeout(160000), Category("Capture")] public IEnumerator CaptureSeasonalCareerFromRegistrationToCourtAt1x() => CaptureSinglesMatches(new[] { "Normal" }, true);
+    IEnumerator CaptureSinglesMatches(string[] difficulties, bool career = false)
     {
         Assert.That(Application.isBatchMode, Is.False, "Capture gate requires visible Game View; exclude Capture category from batch regression");
         yield return CaptureAt1280x720();
@@ -281,7 +287,7 @@ public class MobileMatchTests : PreferenceFixture
             type.GetProperty("Volume").SetValue(court, .7f);
             var audio = Camera.main.gameObject.AddComponent<MobileGameAudio>();
             Directory.CreateDirectory(CaptureEvidence);
-            string stem = CaptureEvidence + "/match-1x-" + difficulty;
+            string stem = CaptureEvidence + (career ? "/career-local" : "/match-1x-" + difficulty);
             captureStarted = Time.realtimeSinceStartup; captureGameStarted = Time.time;
             timeline = new StreamWriter(stem + "-timeline.csv");
             timeline.WriteLine("realSeconds,gameSeconds,state,hitter,stroke,strokeElapsed,playerX,playerY,playerZ,shuttleX,shuttleY,shuttleZ,screen,flow");
@@ -300,13 +306,38 @@ public class MobileMatchTests : PreferenceFixture
                 WriteFrame(recorder); recordedFrames++;
                 recording = ((MonoBehaviour)court).StartCoroutine(RecordMatchFrames(recorder));
                 yield return new WaitForSecondsRealtime(1);
-                Click("Main"); Click("Tunggal"); Click(difficulty); yield return new WaitForSecondsRealtime(1);
-                Click("Mulai"); Call("ConfigureOpponent", difficulty, 71); type.GetProperty("ReplayMode").SetValue(court, 2);
+                if (career)
+                {
+                    IEnumerator Day(int target)
+                    {
+                        Click("Lanjutkan simulasi"); float limit = Time.realtimeSinceStartup + 6;
+                        int Current() { var c = Get<object>("ActiveCareer"); return (int)c.GetType().GetField("day").GetValue(c); }
+                        while (Current() < target && Time.realtimeSinceStartup < limit) yield return null;
+                        Assert.That(Current(), Is.EqualTo(target)); yield return new WaitForSecondsRealtime(1);
+                    }
+                    Click("Karier"); yield return new WaitForSecondsRealtime(1); Click("Tambah slot");
+                    yield return new WaitForSecondsRealtime(1); Click("Buat Atlet"); yield return new WaitForSecondsRealtime(1.5f);
+                    Click("TabKalender"); yield return new WaitForSecondsRealtime(1);
+                    var slot = Get<object>("ActiveCareer"); string edition = (string)slot.GetType().GetProperty("NextEntryId").GetValue(slot);
+                    Click("Edisi:" + edition); yield return new WaitForSecondsRealtime(1.5f);
+                    Click("Kembali"); Click("Daftar Local Open"); yield return Day(1); Click("Konfirmasi Local Open"); yield return Day(3);
+                    Click("TabKalender"); Click("Filter status"); Click("Edisi:" + edition); yield return new WaitForSecondsRealtime(2);
+                    Click("Main laga"); slot = Get<object>("ActiveCareer"); string matchId = (string)slot.GetType().GetProperty("PendingMatchId").GetValue(slot);
+                    Assert.That(matchId, Does.Contain("/main/QF-")); Assert.That(type.GetField("careerMatchId", Hidden).GetValue(court), Is.EqualTo(matchId));
+                    File.WriteAllText(stem + "-edition.txt", edition + "\n" + matchId + "\n" + Get<string>("OpponentName"));
+                }
+                else
+                {
+                    Click("Main"); Click("Tunggal"); Click(difficulty); yield return new WaitForSecondsRealtime(1);
+                    Click("Mulai"); Call("ConfigureOpponent", difficulty, 71);
+                }
+                type.GetProperty("ReplayMode").SetValue(court, 2);
                 var player = GameObject.Find("Player").transform; var shuttle = GameObject.Find("Shuttle").transform;
                 var driver = player.Find("AthleteVisual").GetComponent(AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("JustSmash.AthleteVisual")).First(t => t != null));
                 var reachable = driver.GetType().GetMethod("CanReach");
                 Time.timeScale = 1;
-                while (Get<string>("MatchState") != "MatchEnd" && Time.unscaledTime - began < 500)
+                float courtStart = Time.realtimeSinceStartup;
+                while (Get<string>("MatchState") != "MatchEnd" && (career ? Time.realtimeSinceStartup - courtStart < 64 : Time.unscaledTime - began < 500))
                 {
                     string flow = Get<string>("FlowStage");
                     if (new[] { "Warmup", "Ready", "GameEnd", "Interval", "ChangeEnds" }.Contains(flow)) { yield return new WaitForSecondsRealtime(1); Click("Teruskan"); }
@@ -328,13 +359,30 @@ public class MobileMatchTests : PreferenceFixture
                     else { Call("SetAnalog", Vector2.zero); if (state == "Serving" && flow == "Serving") Call("Serve", true); }
                     yield return new WaitForFixedUpdate();
                 }
-                Assert.That(Get<string>("MatchState"), Is.EqualTo("MatchEnd"));
-                yield return new WaitForSecondsRealtime(2); Click("Menu");
-                Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home")); yield return new WaitForSecondsRealtime(1);
+                if (career)
+                {
+                    Assert.That(result.playerReturns, Is.Positive, "Recording must include a playable return");
+                    Assert.That(Time.timeScale, Is.EqualTo(1));
+                    if (Get<string>("MatchState") != "MatchEnd")
+                    {
+                        float until = Time.realtimeSinceStartup + 4;
+                        while ((bool)type.GetField("reviewAvailable", Hidden).GetValue(court) && Time.realtimeSinceStartup < until) yield return null;
+                        Click("Pause"); yield return new WaitForSecondsRealtime(1); Click("Simpan & keluar");
+                    }
+                    else { yield return new WaitForSecondsRealtime(3.2f); Click("Ke kalender"); }
+                    Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSummary")); yield return new WaitForSecondsRealtime(1.4f);
+                    File.WriteAllText(stem + "-returns.txt", result.playerReturns.ToString());
+                }
+                else
+                {
+                    Assert.That(Get<string>("MatchState"), Is.EqualTo("MatchEnd"));
+                    yield return new WaitForSecondsRealtime(2); Click("Menu");
+                    Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home")); yield return new WaitForSecondsRealtime(1);
+                }
             }
             finally
             {
-                ((MonoBehaviour)court).StopCoroutine(recording);
+                if (recording != null) ((MonoBehaviour)court).StopCoroutine(recording);
                 audio.StopCapture(); timeline.Dispose(); timeline = null; recorder.StandardInput.Close();
                 Assert.That(recorder.WaitForExit(15000), Is.True, "Video encoder did not finish");
                 Assert.That(recorder.ExitCode, Is.Zero); recorder.Dispose();

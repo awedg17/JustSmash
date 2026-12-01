@@ -9,17 +9,21 @@ namespace JustSmash
     {
         const string Hip = "Root/Hips", Chest = Hip + "/Spine/Spine1";
         const float RacketLength = .38f, GaitCycleMetres = 2f;
-        Transform athlete, hips, chest, upper, lower, hand, leftUpper, leftLower, leftHand, headband;
-        readonly Transform[] thighs = new Transform[2], knees = new Transform[2], feet = new Transform[2];
+        Transform athlete, hips, chest, upper, lower, hand, leftUpper, leftLower, leftHand, head, headband;
+        readonly Transform[] thighs = new Transform[2], knees = new Transform[2], feet = new Transform[2], toes = new Transform[2];
         readonly Vector3[] plants = new Vector3[2];
         readonly Quaternion[] footRest = new Quaternion[2];
         readonly Dictionary<Transform, Quaternion> bind = new Dictionary<Transform, Quaternion>();
+        readonly Vector3[] toeFromAnkle = new Vector3[2], rollAxis = new Vector3[2], soleEdge = new Vector3[2];
+        AthleteAnimationDriver overheadTracks;
         Vector3 hipPosition, plantRoot;
         Quaternion plantRotation;
         Animation clips;
+        SkinnedMeshRenderer originalHair;
+        MeshRenderer sidePart;
         Material racketMaterial;
         readonly List<Material> toonMaterials = new List<Material>();
-        float armLength, travel;
+        float travel; // Travel belongs to the recorded gait; reach belongs to gameplay.
         bool planted, wasAirborne;
         public int FootContacts { get; private set; }
         public int TakeFootContacts() { int contacts = FootContacts; FootContacts = 0; return contacts; }
@@ -61,16 +65,22 @@ namespace JustSmash
         void Bind(Transform root)
         {
             athlete = root;
+            overheadTracks = AthleteAnimationDriver.Load();
             var animator = GetComponent<Animator>(); if (animator != null) animator.enabled = false;
             hips = Bone(Hip); chest = Bone(Chest); hipPosition = hips.localPosition;
             upper = Bone(Chest + "/RightShoulder/RightArm"); lower = upper.Find("RightForeArm"); hand = lower.Find("RightHand");
             leftUpper = Bone(Chest + "/LeftShoulder/LeftArm"); leftLower = leftUpper.Find("LeftForeArm"); leftHand = leftLower.Find("LeftHand");
-            armLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, hand.position);
             for (int i = 0; i < 2; i++)
             {
                 string side = i == 0 ? "Left" : "Right";
                 thighs[i] = Bone(Hip + "/" + side + "UpLeg"); knees[i] = thighs[i].Find(side + "Leg"); feet[i] = knees[i].Find(side + "Foot");
                 footRest[i] = Quaternion.Inverse(root.rotation) * feet[i].rotation;
+                toes[i] = feet[i].Find(side + "ToeBase");
+                toeFromAnkle[i] = Quaternion.Inverse(root.rotation) * (toes[i].position - feet[i].position);
+                Vector3 forward = Vector3.ProjectOnPlane(toeFromAnkle[i], Vector3.up).normalized;
+                rollAxis[i] = Vector3.Cross(Vector3.up, forward);
+                // ponytail: pad dimensions measured on the bound NPC shoe; rebind if the shoe changes.
+                soleEdge[i] = forward * .017f - Vector3.up * .042f;
             }
             foreach (var t in GetComponentsInChildren<Transform>(true)) bind[t] = t.localRotation;
             foreach (var skin in GetComponentsInChildren<SkinnedMeshRenderer>())
@@ -87,12 +97,21 @@ namespace JustSmash
                     materials[i] = material; toonMaterials.Add(material);
                 }
                 skin.sharedMaterials = materials;
+                if (skin.name.Contains("haircut")) originalHair = skin;
             }
+            head = Bone(Chest + "/Neck/Head");
+            var cut = Resources.Load<Mesh>("CourtSidePart");
+            if (originalHair != null && cut != null)
+            {
+                var part = new GameObject("CourtSidePart", typeof(MeshFilter), typeof(MeshRenderer));
+                part.transform.SetParent(head, false); part.GetComponent<MeshFilter>().sharedMesh = cut;
+                sidePart = part.GetComponent<MeshRenderer>(); sidePart.sharedMaterial = originalHair.sharedMaterial;
+            }
+            else Debug.LogError("CourtSidePart belum terikat; potongan bawaan tetap dipakai.", this);
             MakeRacket(); MakeHeadband(); ApplyAppearance(null); MakeClips(); Present("Ready", 1, Vector3.zero, Vector3.zero, 0, 0);
         }
         void MakeHeadband()
         {
-            var head = Bone(Chest + "/Neck/Head");
             var band = new GameObject("Headband").AddComponent<LineRenderer>();
             band.transform.SetParent(head, false);
             band.useWorldSpace = false; band.loop = true; band.positionCount = 24;
@@ -129,12 +148,20 @@ namespace JustSmash
                 else if (skin.name.Contains("pants")) block.SetColor("_Color", AvatarAppearance.Dark[look.pantsId]);
                 else if (skin.name.Contains("shoe")) block.SetColor("_Color", AvatarAppearance.Palette[look.shoeColorId]);
                 else if (skin.name.Contains("haircut")) block.SetColor("_Color", AvatarAppearance.Dark[look.hairColorId]);
-                else if (skin.name.Contains("head") || skin.name.Contains("arms")) block.SetColor("_Color", AvatarAppearance.FaceTones[look.faceId]);
+                else if (skin.name.Contains("head") || skin.name.Contains("arms")) block.SetColor("_Color", AvatarAppearance.FaceTones[look.SkinToneId]);
                 skin.SetPropertyBlock(block.isEmpty ? null : block);
+            }
+            if (sidePart != null)
+            {
+                bool parted = look == null ? athlete.name == "Opponent" || athlete.name == "OpponentPartner" : look.hairMeshId == 1;
+                originalHair.enabled = !parted; sidePart.enabled = parted;
+                block.Clear(); block.SetFloat("_Flat", 1); block.SetFloat("_Outline", .0015f);
+                block.SetColor("_Color", look == null ? new Color(.13f, .095f, .075f) : AvatarAppearance.Dark[look.hairColorId]);
+                sidePart.SetPropertyBlock(block);
             }
             if (headband != null)
             {
-                bool showBand = look != null && look.hairStyleId == 1;
+                bool showBand = look != null && look.HeadbandId == 1;
                 headband.gameObject.SetActive(showBand);
                 if (showBand)
                 {
@@ -210,19 +237,7 @@ namespace JustSmash
             b.rotation = Quaternion.FromToRotation(tip.position - b.position, target - b.position) * b.rotation;
         }
         public bool CanReach(Vector3 point, string shot) => ReachFailure(point, shot).Length == 0;
-        public string ReachFailure(Vector3 point, string shot)
-        {
-            Vector3 p = athlete.InverseTransformPoint(point);
-            bool high = shot == "Smash" || shot == "Clear" || shot == "Drop";
-            string label = shot == "Clear" ? "lob" : shot.ToLowerInvariant();
-            if (p.y < (high ? 1.45f : .25f)) return "Kok terlalu rendah untuk " + label;
-            if (p.y > (high ? 2.8f : 1.9f)) return "Kok terlalu tinggi untuk " + label;
-            float shoulderX = p.x < -.1f ? Mathf.Lerp(.183f, -.05f, Mathf.Clamp01((-p.x - .1f) / .45f)) : .183f;
-            float shoulderY = high ? 1.46f : 1.34f;
-            float shoulderZ = p.z < 0 ? Mathf.Lerp(-.018f, -.05f, Mathf.Clamp01(-p.z / .45f)) : -.018f;
-            Vector3 shoulder = athlete.TransformPoint(new Vector3(shoulderX, shoulderY, shoulderZ));
-            return Vector3.Distance(point, shoulder) < armLength + RacketLength - .012f ? "" : "Di luar jangkauan";
-        }
+        public string ReachFailure(Vector3 point, string shot) => HitEnvelope.Failure(athlete, point, shot);
         public void Present(string stroke, float elapsed, Vector3 contact, Vector3 displacement, float jumpHeight, float landing)
         {
             if (!float.IsFinite(elapsed) || !float.IsFinite(jumpHeight) || !float.IsFinite(displacement.sqrMagnitude)) throw new ArgumentOutOfRangeException(nameof(elapsed));
@@ -304,10 +319,12 @@ namespace JustSmash
                 joint = joint.Find("RightHand" + finger + "3"); joint.localRotation = bind[joint] * Quaternion.Euler(0, 0, 40);
             }
             var thumb = hand.Find("RightHandThumb1"); thumb.localRotation = bind[thumb] * Quaternion.Euler(0, -25, 20);
-            PoseFreeArm(stroke, localStep, elapsed, recovery, airborne, airborneContact);
-            PlantFeet(displacement, active && low, jumpHeight, athlete.InverseTransformPoint(contact), lungeBlend);
+            var followPose = overheadTracks.Sample(stroke, back, elapsed);
+            if (followPose.gazeYaw != 0) head.rotation = Quaternion.AngleAxis(followPose.gazeYaw, athlete.up) * head.rotation;
+            PoseFreeArm(stroke, localStep, elapsed, recovery, airborne, airborneContact, followPose.freeWrist);
+            PlantFeet(displacement, active && low, jumpHeight, athlete.InverseTransformPoint(contact), lungeBlend, followPose, back, landing);
         }
-        void PoseFreeArm(string stroke, Vector3 step, float elapsed, float recovery, float airborne, float airborneContact)
+        void PoseFreeArm(string stroke, Vector3 step, float elapsed, float recovery, float airborne, float airborneContact, Vector3 wristOffset)
         {
             // Keep the wrist ahead of the hip and let the elbow hang under it.
             var target = new Vector3(-.29f, 1.23f, .39f);
@@ -336,6 +353,7 @@ namespace JustSmash
             float preparation = airborne * Mathf.Clamp01(airborneContact + 1 - recovery);
             target = Vector3.Lerp(target, new Vector3(-.38f, 1.85f, .35f), preparation);
             pole = Vector3.Lerp(pole, new Vector3(-.65f, -.45f, -.50f), preparation);
+            target += wristOffset * (1 - airborneContact);
             Solve(leftUpper, leftLower, leftHand, athlete.TransformPoint(target), athlete.TransformDirection(pole));
         }
         public void PresentReaction(bool won, float weight)
@@ -345,10 +363,10 @@ namespace JustSmash
             Vector3 target = athlete.TransformPoint(won ? new Vector3(-.32f, 1.9f, .20f) : new Vector3(-.32f, .98f, .24f));
             var pole = Vector3.Lerp(new Vector3(-.12f, -1f, -.30f), new Vector3(-.65f, -.45f, -.50f), won ? weight : 0);
             Solve(leftUpper, leftLower, leftHand, Vector3.Lerp(leftHand.position, target, weight), athlete.TransformDirection(pole));
-            var head = Bone(Chest + "/Neck/Head");
             head.localRotation *= Quaternion.Euler((won ? -8 : 14) * weight, 0, 0);
         }
-        void PlantFeet(Vector3 step, bool lunge, float height, Vector3 localContact, float lungeWeight)
+        void PlantFeet(Vector3 step, bool lunge, float height, Vector3 localContact, float lungeWeight,
+            AthleteAnimationDriver.Pose followPose, bool backhand, float landing)
         {
             FootContacts = 0;
             bool reconstruct = restoredFeet.recorded;
@@ -405,8 +423,25 @@ namespace JustSmash
                     target = rest + offset + Vector3.up * Mathf.Sin(swing * Mathf.PI) * .075f;
                     plants[i] = new Vector3(rest.x + offset.x, .13f, rest.z + offset.z);
                 }
-                Solve(thighs[i], knees[i], feet[i], target, athlete.forward);
-                feet[i].rotation = athlete.rotation * footRest[i];
+                var footRotation = athlete.rotation * footRest[i];
+                var kneePole = athlete.forward;
+                if (followPose.heel > 0 && i == (backhand ? 0 : 1) && height <= .01f)
+                {
+                    float load = 1 - Mathf.Clamp01(landing);
+                    float heel = followPose.heel * load;
+                    var turn = Quaternion.AngleAxis(followPose.toeYaw * load, athlete.up) * Quaternion.AngleAxis(heel, athlete.rotation * rollAxis[i]);
+                    // Rotate about the ball, not the ankle. Never write this correction back into recorded plants.
+                    Vector3 toe = athlete.rotation * toeFromAnkle[i];
+                    target += toe - turn * toe;
+                    Vector3 pad = athlete.rotation * soleEdge[i];
+                    target += athlete.up * Mathf.Max(0, Vector3.Dot(pad - turn * pad, athlete.up));
+                    footRotation = turn * footRotation;
+                    // The shoe blends foot and toe weights. Flex at the ball instead of pitching the toe box into the floor.
+                    toes[i].localRotation = Quaternion.AngleAxis(-1.5f * heel, Quaternion.Inverse(footRest[i]) * rollAxis[i]) * bind[toes[i]];
+                    kneePole = Quaternion.AngleAxis(followPose.kneeYaw * load, athlete.up) * kneePole;
+                }
+                Solve(thighs[i], knees[i], feet[i], target, kneePole);
+                feet[i].rotation = footRotation;
             }
         }
         void OnDestroy()

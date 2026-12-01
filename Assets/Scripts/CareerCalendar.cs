@@ -30,15 +30,77 @@ namespace JustSmash
             public int startDay, endDay, entryCloseDay, rulesetVersion, seed;
         }
 
-        internal static SavedEdition[] InitialEditions(string slotId) => BuildSeason(2027).Select(e => new SavedEdition
+        internal const string LocalKind = "Local Open";
+        internal static int Seed(string key) => key.Aggregate(17, (hash, ch) => unchecked(hash * 31 + ch));
+        internal static int OpenDay(SavedEdition e) => Math.Max(0, e.startDay - 14);
+        static SavedEdition SaveEdition(string slotId, Edition e) => new SavedEdition
         {
             id = e.Id, kind = e.Kind, rules = "Official15", rulesetVersion = 1,
             startDay = (e.Start - Epoch).Days, endDay = (e.End - Epoch).Days,
             entryCloseDay = e.EntryClose.HasValue ? (e.EntryClose.Value - Epoch).Days : -1,
-            seed = (slotId + e.Id).Aggregate(17, (hash, ch) => unchecked(hash * 31 + ch))
-        }).ToArray();
+            seed = Seed(slotId + e.Id)
+        };
+        internal static SavedEdition[] InitialEditions(string slotId) => BuildSeason(2027).Select(e => SaveEdition(slotId, e)).ToArray();
 
-        // ponytail: date templates only; venue and full entry phases are added with competition registration.
+        static DateTime FirstMonday(int year)
+        {
+            var jan1 = new DateTime(year, 1, 1);
+            return jan1.AddDays((8 - (int)jan1.DayOfWeek) % 7);
+        }
+
+        static IEnumerable<Edition> LocalSeason(int year)
+        {
+            // Keep the shipped 2027 schedule. Later series start on the first Monday.
+            var first = year == Epoch.Year ? Epoch.AddDays(3) : FirstMonday(year);
+            for (int i = 0; i < 13; i++)
+            {
+                var start = first.AddDays(i * 28);
+                yield return new Edition(i == 0 ? $"{year}-local-opener" : $"{year}-local-{i + 1}", LocalKind, start, 3, start.AddDays(-2));
+            }
+        }
+
+        internal const string NationalKind = "National Circuit";
+        static IEnumerable<Edition> NationalSeason(int year)
+        {
+            var firstQualifier = FirstMonday(year).AddDays(7);
+            for (int i = 0; i < 13; i++)
+            {
+                var start = firstQualifier.AddDays(28 * i);
+                yield return new Edition($"{year}-national-{i + 1}", NationalKind, start, 5, start.AddDays(-2));
+            }
+        }
+
+        // Read-only migration for the first dated season. Never replace a saved date, seed or decision.
+        internal static void AddUpcomingEditions(Career c, string slotId)
+        {
+            if (c.seasonEditions == null || c.seasonEditions.Length == 0) return;
+            var ids = new HashSet<string>(c.seasonEditions.Select(e => e.id), StringComparer.Ordinal);
+            var extra = LocalSeason(2027).Concat(NationalSeason(2027)).Where(e => !ids.Contains(e.Id))
+                .Select(e => SaveEdition(slotId, e)).Where(e => e.entryCloseDay > c.day || e.kind == NationalKind && e.entryCloseDay == c.day).ToArray();
+            if (extra.Length != 0) c.seasonEditions = c.seasonEditions.Concat(extra).OrderBy(e => e.startDay).ThenBy(e => e.id, StringComparer.Ordinal).ToArray();
+        }
+
+        // Publish in the day transaction on 1 December, before January entries open.
+        internal static int NextPublicationDay(Career c) => Math.Max(c.day + 1,
+            (new DateTime(Math.Max(c.calendarThroughYear, Epoch.Year), 12, 1) - Epoch).Days);
+
+        internal static void PrepareSeasons(Career c)
+        {
+            var date = Epoch.AddDays(c.day);
+            int required = date.Year + (date.Month == 12 ? 1 : 0);
+            int through = Math.Max(Epoch.Year, c.calendarThroughYear);
+            if (through >= required) return;
+
+            // A pre-rollover save can be years ahead. Restore its current calendar, not fictitious past seasons.
+            int first = Math.Max(through + 1, date.Year);
+            var ids = new HashSet<string>(c.seasonEditions.Select(e => e.id), StringComparer.Ordinal);
+            var extra = Enumerable.Range(first, required - first + 1).SelectMany(year => BuildSeason(year))
+                .Where(e => ids.Add(e.Id)).Select(e => SaveEdition(c.v2Id, e));
+            c.seasonEditions = c.seasonEditions.Concat(extra).OrderBy(e => e.startDay).ThenBy(e => e.id, StringComparer.Ordinal).ToArray();
+            c.calendarThroughYear = required;
+        }
+
+        // Elite events are scheduled here; the date alone is not a player entry or a draw.
         public static Edition[] BuildSeason(int year)
         {
             if (year < 2027 || year > 9998) throw new ArgumentOutOfRangeException(nameof(year));
@@ -88,7 +150,8 @@ namespace JustSmash
             if (retained.Any(e => e.End >= finals.Start)) throw new InvalidOperationException("World Tour overlaps Finals");
             retained.Add(finals);
             retained.AddRange(blocked);
-            if (year == 2027) retained.Add(new Edition("2027-local-opener", "Local Open", On(1, 7), 3, On(1, 5)));
+            retained.AddRange(LocalSeason(year));
+            retained.AddRange(NationalSeason(year));
             return retained.OrderBy(e => e.Start).ThenBy(e => e.Id, StringComparer.Ordinal).ToArray();
         }
     }

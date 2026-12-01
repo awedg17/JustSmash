@@ -288,19 +288,19 @@ public class MobilePresentationTests : PreferenceFixture
             Assert.That(GameObject.Find(name), Is.Null, name + " must not remain");
         Call("BeginExhibition"); yield return null;
         var score = GameObject.Find("ArenaScoreboard").GetComponentInChildren<TextMesh>();
-        Assert.That(score.text, Does.Contain("0").And.Contain("JUST SMASH"));
+        Assert.That(score.text, Is.EqualTo("GAME 1\n0 : 0"));
         var match = type.GetProperty("Match").GetValue(court);
         match.GetType().GetMethod("AwardPoint").Invoke(match, new object[] { 0 });
         yield return null;
-        Assert.That(score.text, Does.Contain("1"), "Arena scoreboard must follow actual match score");
+        Assert.That(score.text, Is.EqualTo("GAME 1\n1 : 0"), "Check changed point itself, not the 1 in GAME 1");
     }
     [UnityTest] public IEnumerator ArenaReleasesOwnedMeshesAndMaterialsOnReload()
     {
         yield return Boot();
         var meshes = ((System.Collections.Generic.List<Mesh>)type.GetField("arenaMeshes", Hidden).GetValue(court)).ToArray();
         var materials = ((System.Collections.Generic.List<Material>)type.GetField("arenaMaterials", Hidden).GetValue(court)).ToArray();
-        var audienceMeshes = GameObject.Find("TribuneAudience").GetComponentsInChildren<MeshFilter>().Select(filter => filter.sharedMesh).ToArray();
-        Assert.That(audienceMeshes.Length, Is.EqualTo(6));
+        var audienceMeshes = GameObject.Find("TribuneAudience").GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh).ToArray();
+        Assert.That(audienceMeshes.Length, Is.EqualTo(2), "Both end bays, including the hidden bay, must be released");
         Assert.That(audienceMeshes.All(mesh => meshes.Contains(mesh)), Is.True, "Scene must own and release the audience meshes");
         yield return Boot(); yield return null;
         Assert.That(meshes.All(m => m == null), Is.True, "Leaked arena meshes on scene reload");
@@ -548,11 +548,13 @@ public class MobilePresentationTests : PreferenceFixture
         ((int[])match.GetType().GetField("Points").GetValue(match))[1] = 13;
         yield return null;
         var text = GameObject.Find("ArenaScoreText").GetComponent<Renderer>().bounds;
+        Capture("two-row-board-14-13");
         var points = new Vector3[8];
         for (int i = 0; i < 8; i++) points[i] = Camera.main.WorldToViewportPoint(new Vector3(
             (i & 1) == 0 ? text.min.x : text.max.x, (i & 2) == 0 ? text.min.y : text.max.y, (i & 4) == 0 ? text.min.z : text.max.z));
         float height = (points.Max(p => p.y) - points.Min(p => p.y)) * 471;
-        Assert.That(height, Is.GreaterThanOrEqualTo(48), "Three scoreboard rows too small at recorded 471px viewport; height=" + height);
+        TestContext.WriteLine("Board text at 471px: " + height.ToString("F2") + " px");
+        Assert.That(height, Is.GreaterThanOrEqualTo(48), "Two scoreboard rows too small at recorded 471px viewport; height=" + height);
         Assert.That(points.All(p => p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1 && p.z > 0), Is.True);
         var board = GameObject.Find("ArenaScoreboard").GetComponent<Renderer>().bounds;
         Assert.That(text.size.x, Is.InRange(board.size.x * .6f, board.size.x * .95f));

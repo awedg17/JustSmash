@@ -21,6 +21,100 @@ public class MobileInputTests : PreferenceFixture
         type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("JustSmash.CourtPrototype")).First(t => t != null);
         court = UnityEngine.Object.FindFirstObjectByType(type);
     }
+    [UnityTest] public IEnumerator HomeReleaseBelongsToFirstPointerAndClicksBoundButtonOnce()
+    {
+        yield return Boot();
+        var root = ((Component)court).GetComponentInChildren<Canvas>().transform;
+        var button = root.Find("Safe/Panel/Training").GetComponent("Button");
+        var click = (UnityEngine.Events.UnityEvent)button.GetType().GetProperty("onClick").GetValue(button);
+        int clicks = 0; click.AddListener(() => clicks++);
+        var a = ((Rect)Call("UiActionRect", "Latihan")).center;
+        var b = ((Rect)Call("UiActionRect", "Main")).center;
+        void Send(string name, params object[] args) => type.GetMethod(name, Hidden).Invoke(court, args);
+        Send("PointerDown", 3, a); Send("PointerMove", 3, b);
+        Send("PointerDown", 4, a); Send("PointerUp", 4); Send("PointerUp", 3);
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"), "Foreign down overwrote owner's release position");
+        Send("PointerDown", 3, a); Send("PointerCancel", 3); Send("PointerUp", 3);
+        Send("PointerDown", 3, a); Send("OnApplicationPause", true); Send("OnApplicationPause", false); Send("PointerUp", 3);
+        Assert.That(clicks, Is.Zero); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
+        Send("PointerDown", 3, a); Send("PointerDown", 4, b); Send("PointerMove", 4, b); Send("PointerUp", 4);
+        Assert.That(clicks, Is.Zero); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
+        Send("PointerUp", 3); Send("PointerUp", 3);
+        Assert.That(clicks, Is.EqualTo(1)); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Training"));
+        Assert.That(Get<Vector2>("Analog"), Is.EqualTo(Vector2.zero)); Assert.That(Get<bool>("Flying"), Is.False);
+        foreach (string finger in new[] { "moveFinger", "shotFinger", "jumpFinger", "serveFinger", "menuFinger" })
+            Assert.That(type.GetField(finger, Hidden).GetValue(court), Is.EqualTo(-1), finger);
+        Send("HandleBack"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Pause"));
+    }
+    [UnityTest] public IEnumerator MatchHudPointersUseOneOwnerAcrossServeRallyAndPause()
+    {
+        yield return Boot(); Call("BeginExhibition");
+        void Send(string method, params object[] args) => type.GetMethod(method, Hidden).Invoke(court, args);
+        Rect RectOf(string name) => (Rect)type.GetProperty(name, Hidden).GetValue(court);
+        Rect Shot(int i) => (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court,new object[]{i});
+        long Hits() { var h = type.GetProperty("LastCommittedHit", Hidden).GetValue(court); return (long)h.GetType().GetField("sequenceId").GetValue(h); }
+        int Owner(string field) => (int)type.GetField(field, Hidden).GetValue(court);
+        Assert.That(RectOf("JumpRect"), Is.EqualTo(Rect.zero), "No invisible jump in warmup");
+        Call("AdvanceFlow"); Call("AdvanceFlow");
+        var context = RectOf("ServeRect"); Assert.That(context.width, Is.Positive); Assert.That(Shot(0), Is.EqualTo(Rect.zero));
+        Assert.That(RectOf("JumpRect"), Is.EqualTo(Rect.zero));
+        var stick = RectOf("StickRect"); Send("PointerDown",1,stick.center); Send("PointerMove",1,stick.center+Vector2.right*stick.width/3);
+        Assert.That(Get<Vector2>("Analog").x, Is.Positive); Send("PointerDown",2,context.center);
+        Send("PointerDown",3,context.center); Send("PointerUp",3); Assert.That(Owner("serveFinger"),Is.EqualTo(2));
+        long before=Hits(); Send("PointerCancel",2); Send("PointerUp",2); Assert.That(Hits(),Is.EqualTo(before));
+        Send("PointerDown",2,context.center); Send("PointerUp",2); Send("PointerUp",2);
+        Assert.That(Hits(), Is.EqualTo(before+1)); Assert.That(Get<string>("MatchState"),Is.EqualTo("Rally"));
+        Assert.That(RectOf("ServeRect"),Is.EqualTo(Rect.zero)); Assert.That(RectOf("JumpRect"),Is.EqualTo(context));
+        Set("lastHitter",1); Set("serviceFlight",false); Set("velocity",Vector3.zero);
+        GameObject.Find("Shuttle").transform.position=GameObject.Find("Player").transform.TransformPoint(new Vector3(.35f,2.1f,.4f));
+        Send("PointerDown",2,Shot(1).center); Send("PointerDown",3,Shot(0).center);
+        Assert.That(Hits(),Is.EqualTo(before+2),"Lob must commit once, on down, with moving left thumb");
+        Assert.That(Owner("shotFinger"),Is.EqualTo(2)); Assert.That(Call("ShotPressed",1),Is.EqualTo(true));
+        Send("PointerUp",3); Send("PointerUp",2); Assert.That(Hits(),Is.EqualTo(before+2));
+        Send("PointerDown",2,context.center); Send("PointerMove",2,Shot(0).center);
+        Assert.That(type.GetField("charging",Hidden).GetValue(court),Is.EqualTo(true));
+        Assert.That(Owner("moveFinger"),Is.EqualTo(1)); Assert.That(Owner("jumpFinger"),Is.EqualTo(2));
+        var pause=(Rect)Call("UiActionRect","Pause"); Send("PointerDown",3,pause.center); Send("PointerMove",3,context.center); Send("PointerUp",3);
+        Assert.That(Get<string>("ScreenName"),Is.EqualTo("Playing"));
+        Send("PointerDown",3,pause.center); Send("PointerUp",3); Assert.That(Get<string>("ScreenName"),Is.EqualTo("Pause"));
+        Send("PointerUp",2); Send("PointerUp",1); Assert.That(Hits(),Is.EqualTo(before+2));
+        Assert.That(Get<Vector2>("Analog"),Is.EqualTo(Vector2.zero)); Assert.That((int)Call("GetMatchHudScreenBounds",new Rect[11]),Is.Zero);
+        var resume=(Rect)Call("UiActionRect","Lanjut"); Send("PointerDown",3,resume.center); Send("PointerUp",3);
+        Send("PointerDown",2,context.center); Send("OnApplicationFocus",false);
+        Assert.That(Owner("jumpFinger"),Is.EqualTo(-1),"Focus loss cancels before the stale release"); Send("PointerUp",2);
+        Assert.That(Owner("jumpFinger"),Is.EqualTo(-1)); Assert.That(Hits(),Is.EqualTo(before+2));
+        var match=Get<object>("Match"); match.GetType().GetMethod("AwardPoint").Invoke(match,new object[]{1}); Call("NextPoint");
+        Assert.That(Get<string>("MatchState"),Is.EqualTo("Serving")); Assert.That(RectOf("ServeRect"),Is.EqualTo(Rect.zero),"Not the human server");
+        Send("PointerDown",2,context.center); Assert.That(Owner("jumpFinger"),Is.EqualTo(-1)); Assert.That(Owner("serveFinger"),Is.EqualTo(-1));
+    }
+    [UnityTest] public IEnumerator MatchHudSuppressedDuringReplayPointTesterAndResult()
+    {
+        yield return Boot(); Call("BeginExhibition");
+        Rect[] bounds = new Rect[11];
+        void Sync() => type.GetMethod("LateUpdate",Hidden).Invoke(court,null);
+        void HiddenHud()
+        {
+            Sync(); Assert.That((int)Call("GetMatchHudScreenBounds",bounds),Is.Zero);
+            Assert.That(((Component)court).GetComponentInChildren<Canvas>(),Is.Null);
+            foreach (string key in new[] { "StickRect","JumpRect","ServeRect" })
+                Assert.That(type.GetProperty(key,Hidden).GetValue(court),Is.EqualTo(Rect.zero),key);
+            Assert.That(type.GetMethod("ShotRect",Hidden).Invoke(court,new object[]{0}),Is.EqualTo(Rect.zero));
+        }
+        HiddenHud(); Call("AdvanceFlow"); HiddenHud(); Call("AdvanceFlow");
+        var context = (Rect)type.GetProperty("ServeRect",Hidden).GetValue(court); Assert.That(context.width,Is.Positive);
+        type.GetMethod("PointerDown",Hidden).Invoke(court,new object[]{3,context.center});
+        type.GetMethod("ToggleTester",Hidden).Invoke(court,null); HiddenHud();
+        Assert.That(Get<float>("ServePower"),Is.Zero); Assert.That((Rect)Call("UiActionRect","Pause"),Is.EqualTo(Rect.zero));
+        type.GetMethod("ToggleTester",Hidden).Invoke(court,null); type.GetMethod("PointerUp",Hidden).Invoke(court,new object[]{3});
+        Assert.That(Get<bool>("Flying"),Is.False); type.GetProperty("ReplayMode").SetValue(court,1); Call("Serve",true);
+        var tick=type.GetMethod("FixedUpdate",Hidden); for (int i=0; i<3; i++) tick.Invoke(court,null);
+        Assert.That(Call("BeginReplay"),Is.True); HiddenHud(); Assert.That(((Rect)Call("UiActionRect","Lewati")).width,Is.Positive);
+        Call("SkipReplay"); Sync(); Assert.That((int)Call("GetMatchHudScreenBounds",bounds),Is.GreaterThanOrEqualTo(10));
+        type.GetMethod("ScorePoint",Hidden).Invoke(court,new object[]{0}); HiddenHud();
+        var match=Get<object>("Match"); var mt=match.GetType();
+        while ((int)mt.GetField("Winner").GetValue(match)<0) mt.GetMethod("AwardPoint").Invoke(match,new object[]{0});
+        Call("NextPoint"); HiddenHud(); Assert.That(((Rect)Call("UiActionRect","Main lagi")).width,Is.Positive);
+    }
     [UnityTest] public IEnumerator JumpAndServeKeepFirstPointerUntilReleaseOrCancel()
     {
         yield return Boot(); ((Behaviour)court).enabled = false;
@@ -87,8 +181,11 @@ public class MobileInputTests : PreferenceFixture
             for (int i = 0; i < 3 && Get<string>("FlowStage") != "Serving"; i++) Call("AdvanceFlow");
             type.GetProperty("JoystickMode").SetValue(court, mode);
             if (jumping) Call("Serve", true);
-            down.Invoke(court, new object[] { 70, new Vector2(300, 570) });
-            move.Invoke(court, new object[] { 70, new Vector2(350, 570) });
+            var rest = (Rect)type.GetProperty("StickRect", Hidden).GetValue(court);
+            var touch = mode == "Floating" ? rest.center + Vector2.right * rest.width * .8f : rest.center;
+            down.Invoke(court, new object[] { 70, touch });
+            move.Invoke(court, new object[] { 70, touch + Vector2.right * rest.width / 3 });
+            Assert.That(Get<Vector2>("Analog").x, Is.Positive, "Movement must be held before pausing");
             var target = (Rect)type.GetProperty(jumping ? "JumpRect" : "ServeRect", Hidden).GetValue(court);
             down.Invoke(court, new object[] { 81, target.center });
             if (jumping) move.Invoke(court, new object[] { 81, ((Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { 0 })).center });
@@ -107,6 +204,8 @@ public class MobileInputTests : PreferenceFixture
             up.Invoke(court, new object[] { 81 }); up.Invoke(court, new object[] { 70 });
             Assert.That(Get<float>("Energy"), Is.EqualTo(energy)); Assert.That(Get<Vector3>("ShuttleVelocity"), Is.EqualTo(velocity));
             Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing")); Assert.That(Get<Vector2>("Analog"), Is.EqualTo(Vector2.zero));
+            var resumed = (Rect)type.GetProperty("StickRect", Hidden).GetValue(court);
+            Assert.That(Vector2.Distance(resumed.center, rest.center), Is.LessThan(.001f), "First resumed frame must draw the stick at rest");
         }
         System.IO.File.WriteAllLines(EvidenceDirectory + "/pause-pointers.csv", rows);
         Assert.That(rows.Count - 1, Is.EqualTo(16)); Assert.That(maximum, Is.LessThan(.001f), "Pause leaves Floating joystick at old touch location");
