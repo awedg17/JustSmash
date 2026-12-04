@@ -35,20 +35,23 @@ public class M1GapTests : PreferenceFixture
         camera.targetTexture = null; RenderTexture.active = old;
         UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(image);
     }
-    [UnityTest] public IEnumerator CameraWidensForJumpAndRecoversWithBothAthletesVisible()
+    [UnityTest] public IEnumerator StandardCameraHoldsTheCourtDuringARealJump()
     {
         yield return Boot();
-        var camera = Camera.main; var start = camera.transform.position;
+        var camera = Camera.main; var start = camera.transform.position; var aim = camera.transform.rotation;
+        Assert.That(Get<string>("CameraPreset"), Is.EqualTo("Standar"));
         Capture("camera-standard"); Call("Jump");
         yield return new WaitForSeconds(.3f);
-        Assert.That(camera.transform.position.y, Is.GreaterThan(start.y + .1f));
-        Assert.That(camera.transform.position.z, Is.LessThan(start.z - .1f));
+        Assert.That((float)type.GetField("jumpY", Hidden).GetValue(court), Is.GreaterThan(.1f), "Player must be airborne");
+        Capture("camera-apex");
+        Assert.That(Vector3.Distance(camera.transform.position, start), Is.LessThan(.01f), "Court must stay still while athlete jumps");
+        Assert.That(Quaternion.Angle(aim, camera.transform.rotation), Is.LessThan(.05f));
         foreach (string name in new[] { "Player", "Opponent" })
         {
             var p = camera.WorldToViewportPoint(GameObject.Find(name).transform.position + Vector3.up);
             Assert.That(p.z, Is.GreaterThan(0)); Assert.That(p.x, Is.InRange(.05f, .95f)); Assert.That(p.y, Is.InRange(.05f, .95f));
         }
-        Capture("camera-jump"); yield return new WaitForSeconds(1.5f);
+        yield return new WaitForSeconds(1.5f);
         Assert.That(Vector3.Distance(camera.transform.position, start), Is.LessThan(.04f));
         Capture("camera-recovered");
     }

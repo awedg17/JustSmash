@@ -5,12 +5,42 @@ namespace JustSmash
     {
         string flowStage;
         float pointWait;
+        bool finalPointPending, closingReplay;
+        bool SetPointPending => Match != null && (finalPointPending || MatchState == "Point" && Match.GameNumber > flowGame);
+        bool HoldingSetScore => Match != null && Match.Winner < 0 && (MatchState == "Point" || replaying) && Match.GameNumber > flowGame;
+        MatchPresentationModel Presentation => new MatchPresentationModel(Match, HoldingSetScore ? flowGame : 0,
+            DoublesMode, ShowMatchResult, careerMatchId != null ? ActiveCareer?.Name : null, careerOpponent, careerEvent, careerRound, Difficulty);
+        int DisplayGameNumber => Presentation.GameNumber;
+        int DisplayPoints(int side) => side == 0 ? Presentation.PointA : Presentation.PointB;
+        bool ShowMatchResult => Match != null && Match.Winner >= 0 && !finalPointPending && !replaying;
         void ContinuePoint(float dt)
         {
-            if (Match == null || MatchState != "Point") { pointWait = 0; return; }
+            if (Match == null || (MatchState != "Point" && !finalPointPending)) { pointWait = 0; return; }
             if (replaying || Time.timeScale == 0 || testerOpen) return;
             pointWait += dt;
-            if (pointWait >= 3) { pointWait = 0; NextPoint(); }
+            if (pointWait >= 3) FinishPoint();
+        }
+        void FinishPoint()
+        {
+            pointWait = 0;
+            reviewAvailable = false;
+            if (!pointReplayed && SetPointPending && ReplayMode != 2 && replay.Count >= 2)
+            {
+                // Playback is half speed: keep at most three seconds of screen time.
+                int keep = Mathf.Max(2, Mathf.CeilToInt(1.5f / Time.fixedDeltaTime));
+                if (replay.Count > keep) replay.RemoveRange(0, replay.Count - keep);
+                closingReplay = BeginReplay();
+                if (closingReplay) return;
+            }
+            pointReplayed = false;
+            NextPoint();
+        }
+        void ScorePoint(int winner)
+        {
+            pointReplayed = false;
+            Match.AwardPoint(winner);
+            finalPointPending = Match.Winner >= 0;
+            MatchState = finalPointPending ? "MatchEnd" : "Point";
         }
         int flowGame = 1;
         bool flowEnds;

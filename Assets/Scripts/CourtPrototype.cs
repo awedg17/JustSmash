@@ -20,14 +20,72 @@ namespace JustSmash
         bool flying, assisted, charging, jumpHeld, servingCharge;
         int moveFinger = -1, shotFinger = -1, jumpFinger = -1, serveFinger = -1, pressedShot = -1;
         float chargedAt, serveChargedAt, jumpAt = -10, jumpPhase = 1, jumpY, lastFeed, swingAt = -10, diveRecoveryUntil = -10;
+        const float StickRadius = 95f, StickDeadZone = .12f, StickCurvePower = 1.6f, AimNeutralX = .18f;
         Vector2 stickCenter;
-        Vector2 DefaultStickCenter => new Vector2(128, UiHeight - 132);
+        Vector2 DefaultStickCenter => RestStickCenter;
         public string JoystickMode { get; private set; } = "Fixed";
+        public float JoystickSensitivity { get; private set; } = .5f;
+        public string CameraPreset { get; private set; } = "Standar";
+        public float CameraZoom { get; private set; } = .5f;
+        public float CameraHeight { get; private set; } = .5f;
+        public float CameraAngle { get; private set; } = .5f;
+        public void ConfigureCameraPreset(string preset)
+        {
+            if (preset == "Standar") ConfigureCamera(.5f, .5f, .5f, "Standar");
+            else if (preset == "Tinggi") ConfigureCamera(.35f, .90f, .65f, "Tinggi");
+            else if (preset == "Dekat") ConfigureCamera(.85f, .30f, .35f, "Dekat");
+            else if (preset == "Kustom") ConfigureCamera(CameraZoom, CameraHeight, CameraAngle, "Kustom");
+            else throw new System.ArgumentException("Unknown camera preset", nameof(preset));
+        }
+        public void ConfigureCamera(float zoom, float height, float angle, string preset = "Kustom")
+        {
+            if (!float.IsFinite(zoom) || !float.IsFinite(height) || !float.IsFinite(angle))
+                throw new System.ArgumentOutOfRangeException(nameof(zoom));
+            CameraZoom = Mathf.Clamp01(zoom);
+            CameraHeight = Mathf.Clamp01(height);
+            CameraAngle = Mathf.Clamp01(angle);
+            CameraPreset = preset;
+            LocalGameData.SetString("cameraPreset", CameraPreset);
+            LocalGameData.SetFloat("cameraZoom", CameraZoom);
+            LocalGameData.SetFloat("cameraHeight", CameraHeight);
+            LocalGameData.SetFloat("cameraAngle", CameraAngle);
+            LocalGameData.Save();
+        }
+        public void ResetCamera() => ConfigureCameraPreset("Standar");
+        void ApplyGameplayCamera(bool immediate)
+        {
+            float dist = Mathf.Lerp(16.4f, 12.0f, CameraZoom);
+            float fov = Mathf.Lerp(51f, 45f, CameraZoom);
+            float baseY = Mathf.Lerp(2.8f, 5.2f, CameraHeight);
+            float lookZ = Mathf.Lerp(-2.2f, .2f, CameraAngle);
+            view.fieldOfView = fov;
+            float lift = CameraPreset == "Standar" ? 0f : jumpY;
+            var cam = EndPoint(new Vector3(.2f, baseY + lift * .5f, -dist - lift * .4f));
+            // Change ends must not interpolate through the court and clip both athletes.
+            view.transform.position = immediate || view.transform.position.z * cam.z < 0 ? cam : Vector3.Lerp(view.transform.position, cam, Time.deltaTime * 6);
+            view.transform.LookAt(EndPoint(new Vector3(.2f, lift * .15f, lookZ)));
+            SetArenaEnd(cam.z < 0 ? 1 : -1);
+        }
         public void ConfigureJoystick(string mode)
         {
             if (mode != "Fixed" && mode != "Floating") throw new System.ArgumentException("Unknown joystick mode", nameof(mode));
-            JoystickMode = mode; moveFinger = -1; analog = Vector2.zero; stickCenter = DefaultStickCenter;
+            JoystickMode = mode; moveFinger = -1; SetAnalog(Vector2.zero); stickCenter = DefaultStickCenter;
             LocalGameData.SetString("joystickMode", mode); LocalGameData.Save();
+        }
+        public void ConfigureJoystickSensitivity(float value)
+        {
+            if (!float.IsFinite(value) || value < 0 || value > 1) throw new System.ArgumentOutOfRangeException(nameof(value));
+            JoystickSensitivity = value;
+            LocalGameData.SetFloat("joystickSensitivity", value); LocalGameData.Save();
+        }
+        public static Vector2 ShapeJoystickDelta(Vector2 delta, float sensitivity)
+        {
+            float radius = Mathf.Lerp(105f, 35f, Mathf.Clamp01(sensitivity));
+            Vector2 raw = Vector2.ClampMagnitude(delta / radius, 1f);
+            float mag = raw.magnitude;
+            if (mag <= StickDeadZone) return Vector2.zero;
+            float scaled = Mathf.Pow((mag - StickDeadZone) / (1f - StickDeadZone), StickCurvePower);
+            return (raw / mag) * scaled * new Vector2(1f, -1f);
         }
         string stroke = "Clear", feedback = "Feed lob to begin", lastStroke = "Clear";
         Vector2 jumpStart, jumpDrag;
@@ -36,7 +94,7 @@ namespace JustSmash
         public static float CanvasScale(Vector2 size) => Mathf.Min(size.x / 1280f, size.y / 720f);
         Vector2 UiOrigin => new Vector2(Screen.safeArea.x, Screen.height - Screen.safeArea.yMax);
         float UiWidth => Screen.safeArea.width / uiScale;
-        float EndSign => Match != null && Match.EndsSwapped ? -1 : 1;
+        float EndSign => (Match != null && (HoldingSetScore ? flowEnds : Match.EndsSwapped)) ? -1 : 1;
         Vector3 EndPoint(Vector3 p) => new Vector3(p.x * EndSign, p.y, p.z * EndSign);
         public SinglesMatch Match { get; private set; }
         public string MatchState { get; private set; } = "Training";
@@ -68,14 +126,18 @@ namespace JustSmash
             {
                 if (string.IsNullOrEmpty(beforePoint)) throw new System.InvalidOperationException("Missing pre-point state");
                 Match = JsonUtility.FromJson<SinglesMatch>(beforePoint);
-                Match.AwardPoint(actualIn ? (lastLanding.z * EndSign > 0 ? 0 : 1) : 1 - lastHitter);
-                MatchState = Match.Winner >= 0 ? "MatchEnd" : "Point";
+                ScorePoint(actualIn ? (lastLanding.z * EndSign > 0 ? 0 : 1) : 1 - lastHitter);
             }
             reviewAvailable = false;
             pointCause = actualIn ? PointCause.In : PointCause.Out;
             pointReview = corrected ? PointReview.Overturned : PointReview.Confirmed;
             feedback = "Review: " + (actualIn ? "IN" : "OUT") + (corrected ? " | call overturned | left " : " | call confirmed | left ") + Match.Challenges[0];
-            BeginReplay();
+            if (SetPointPending) FinishPoint();
+            else
+            {
+                pointReplayed = false;
+                BeginReplay(); // Line review is not an automatic end-of-set replay.
+            }
             return true;
         }
         public float Energy { get; private set; } = 100;
@@ -101,11 +163,13 @@ namespace JustSmash
         {
             if (Match == null) return;
             pointWait = 0;
+            finalPointPending = false;
+            reviewAvailable = false;
             ResetAthleteMovement();
             SpectacularMoment = false;
             landingShadow.gameObject.SetActive(false);
             flying = charging = serviceFlight = false; velocity = Vector3.zero; analog = lastAim = Vector2.zero; shotIntent.Clear();
-            if (Match.Winner >= 0) { MatchState = "MatchEnd"; feedback = Match.Winner == 0 ? "You win" : "Opponent wins"; return; }
+            if (Match.Winner >= 0) { replay.Clear(); MatchState = "MatchEnd"; feedback = Match.Winner == 0 ? "You win" : "Opponent wins"; return; }
             pointCause = PointCause.Unknown; pointReview = PointReview.None;
             PrepareFlow();
             if (Match.GameNumber > energyGame) { Energy = Mathf.Min(EnergyCapacity, Energy + BootDiagnostics.Current.gameRecovery * (EnergyCapacity / 100)); OpponentEnergy = Mathf.Min(EnergyCapacity, OpponentEnergy + BootDiagnostics.Current.gameRecovery * (EnergyCapacity / 100));
@@ -149,7 +213,7 @@ namespace JustSmash
             public ReplayFrame[] frames;
             public Vector3 player, opponent, shuttle, velocity;
             public Vector3[] athleteVelocity;
-            public bool flying, assisted, reviewAvailable, announcedIn, serviceFlight, judgeErrorUsed, spectacular;
+            public bool flying, assisted, reviewAvailable, announcedIn, serviceFlight, judgeErrorUsed, spectacular, finalPointPending;
             public uint judgeState = 37;
             public Vector3 landing;
             public int hitter, energyGame, staminaStat = 70;
@@ -166,9 +230,21 @@ namespace JustSmash
             return JsonUtility.ToJson(new Snapshot { version = 3, athleteVelocity = (Vector3[])athleteVelocity.Clone(), doubles = CaptureDoubles(), difficulty = Difficulty, opponentSeed = opponentSeed, opponentRandom = opponentRandom,
                 opponentEnergy = OpponentEnergy, observationAge = now - observedSwing, reactionRemaining = Mathf.Clamp(opponentThinkAt - now, 0, 1), refreshRemaining = Mathf.Clamp(opponentRefreshAt - now, 0, 1), opponentTarget = opponentTarget,
                 lastAim = lastAim, shotAim = shotAim, intentPending = shotIntent.Pending, intentKind = shotIntent.Kind, intentAim = shotIntent.Aim, intentPower = shotIntent.Power, intentRemaining = Mathf.Clamp(shotIntent.ExpiresAt - now, 0, ShotIntent.Window),
-                simulateLineErrors = SimulateLineErrors, livePose = replaying ? liveFrame : CaptureFrame(), swingElapsed = now - swingAt, pStroke = lastStroke, oStroke = opponentStroke, pointWait = pointWait, match = Match, spectacular = SpectacularMoment, judgeErrorUsed = judgeErrorUsed, judgeState = judgeState, state = MatchState, flowStage = flowStage, flowGame = flowGame, beforePoint = beforePoint, pointCause = pointCause, pointReview = pointReview, frames = replay.ToArray(), reviewAvailable = reviewAvailable, announcedIn = announcedIn, serviceFlight = serviceFlight, landing = lastLanding, player = frame.player, opponent = frame.opponent, shuttle = frame.shuttle, velocity = velocity, flying = flying, assisted = assisted, hitter = lastHitter, energyGame = energyGame, staminaStat = StaminaStat, energy = Energy, jumpElapsed = jumpPhase, jumpHeight = jumpY, chargeElapsed = now - chargedAt, aiElapsed = now - aiContactAt, serveRemaining = Mathf.Clamp(serveReadyAt - now, 0, 1), analog = analog, charging = charging, stroke = stroke });
+                simulateLineErrors = SimulateLineErrors, livePose = replaying ? liveFrame : CaptureFrame(), swingElapsed = now - swingAt, pStroke = lastStroke, oStroke = opponentStroke, pointWait = pointWait, finalPointPending = finalPointPending, match = Match, spectacular = SpectacularMoment, judgeErrorUsed = judgeErrorUsed, judgeState = judgeState, state = MatchState, flowStage = flowStage, flowGame = flowGame, beforePoint = beforePoint, pointCause = pointCause, pointReview = pointReview, frames = replay.ToArray(), reviewAvailable = reviewAvailable, announcedIn = announcedIn, serviceFlight = serviceFlight, landing = lastLanding, player = frame.player, opponent = frame.opponent, shuttle = frame.shuttle, velocity = velocity, flying = flying, assisted = assisted, hitter = lastHitter, energyGame = energyGame, staminaStat = StaminaStat, energy = Energy, jumpElapsed = jumpPhase, jumpHeight = jumpY, chargeElapsed = now - chargedAt, aiElapsed = now - aiContactAt, serveRemaining = Mathf.Clamp(serveReadyAt - now, 0, 1), analog = analog, charging = charging, stroke = stroke });
         }
         public void RestoreMatch(string json)
+        {
+            var s = ReadSnapshot(json);
+            ApplySnapshot(s);
+        }
+        internal static string CareerSnapshotResult(string json)
+        {
+            var s = ReadSnapshot(json);
+            if (s.version != 3 || s.match.Doubles || s.difficulty != "Normal")
+                throw new System.ArgumentException("Snapshot karier bukan laga Tunggal Normal");
+            return s.match.Winner >= 0 && !s.finalPointPending && !s.reviewAvailable ? EncodeResult(s.match) : null;
+        }
+        static Snapshot ReadSnapshot(string json)
         {
             // ponytail: bounded JSON for the existing 1500-frame/four-athlete replay; larger histories need a compact format.
             if (string.IsNullOrEmpty(json) || json.Length > 8000000) throw new System.ArgumentException("Invalid snapshot size");
@@ -208,6 +284,7 @@ namespace JustSmash
             if (!string.IsNullOrEmpty(s.flowStage) && s.flowStage != "Warmup" && s.flowStage != "Ready" && s.flowStage != "GameEnd" && s.flowStage != "Interval" && s.flowStage != "ChangeEnds") throw new System.ArgumentException("Invalid flow stage");
             if (s.flowGame < 0 || s.flowGame > s.match.GameNumber) throw new System.ArgumentException("Invalid flow game");
             if (!float.IsFinite(s.pointWait) || s.pointWait < 0 || s.pointWait > 3) throw new System.ArgumentException("Invalid point timer");
+            if (s.finalPointPending && !ended) throw new System.ArgumentException("Invalid pending match result");
             if (s.reviewAvailable && string.IsNullOrEmpty(s.beforePoint)) throw new System.ArgumentException("Missing review history");
             if (!string.IsNullOrEmpty(s.beforePoint))
             {
@@ -254,6 +331,11 @@ namespace JustSmash
                 throw new System.ArgumentException("Invalid athlete velocity");
             ValidateMobileSnapshot(s);
             ValidateDoubles(s);
+            return s;
+        }
+        void ApplySnapshot(Snapshot s)
+        {
+            bool ended = s.match.Winner >= 0;
             SkipReplay(); replay.Clear();
             if (s.frames != null)
             {
@@ -262,14 +344,17 @@ namespace JustSmash
             System.Array.Clear(athleteVelocity, 0, athleteVelocity.Length);
             if (s.athleteVelocity != null) System.Array.Copy(s.athleteVelocity, athleteVelocity, 4);
             pointWait = s.pointWait;
+            finalPointPending = ended && (s.finalPointPending || s.reviewAvailable);
             SpectacularMoment = s.spectacular;
-            Match = s.match; flowEnds = Match.EndsSwapped;
+            Match = s.match;
+            flowGame = s.flowGame == 0 ? s.match.GameNumber : s.flowGame;
+            flowEnds = s.state == "Point" && s.match.Winner < 0 && flowGame < s.match.GameNumber ? !Match.EndsSwapped : Match.EndsSwapped;
             player.rotation = Quaternion.Euler(0, EndSign < 0 ? 180 : 0, 0);
             opponent.rotation = Quaternion.Euler(0, EndSign < 0 ? 0 : 180, 0);
             judgeErrorUsed = s.judgeErrorUsed; judgeState = s.judgeState; MatchState = s.state; player.position = s.player; opponent.position = s.opponent; shuttle.position = s.shuttle;
             velocity = s.velocity; flying = s.flying; assisted = s.assisted; lastHitter = s.hitter;
             energyGame = s.energyGame;
-            flowStage = string.IsNullOrEmpty(s.flowStage) ? null : s.flowStage; flowGame = s.flowGame == 0 ? s.match.GameNumber : s.flowGame;
+            flowStage = string.IsNullOrEmpty(s.flowStage) ? null : s.flowStage;
             beforePoint = s.beforePoint; pointCause = s.pointCause; pointReview = s.pointReview;
             reviewAvailable = s.reviewAvailable; announcedIn = s.announcedIn; lastLanding = s.landing; serviceFlight = s.serviceFlight;
             StaminaStat = s.staminaStat; Energy = Mathf.Min(s.energy, EnergyCapacity); jumpAt = Time.time - s.jumpElapsed; jumpPhase = s.jumpElapsed; jumpY = s.jumpHeight;
@@ -289,11 +374,18 @@ namespace JustSmash
         public string CaptureResult()
         {
             if (Match == null || Match.Winner < 0) throw new System.InvalidOperationException("Match not finished");
-            return JsonUtility.ToJson(new MatchResult { winner = Match.Winner, games = Match.Games, finalGamePoints = Match.Points, gamePoints = Match.GamePoints });
+            return EncodeResult(Match);
         }
+        static string EncodeResult(SinglesMatch match) => JsonUtility.ToJson(new MatchResult { winner = match.Winner, games = match.Games, finalGamePoints = match.Points, gamePoints = match.GamePoints });
         string SavePath => System.IO.Path.Combine(LocalGameData.Root, "singles-v1.json");
         public void SaveMatch()
         {
+            if (careerMatchId != null)
+            {
+                if (ShowMatchResult) RecordCareerResult();
+                else ChangeCareer(next => next.matchSnapshot = CaptureMatch());
+                return;
+            }
             System.IO.Directory.CreateDirectory(LocalGameData.Root);
             string json = CaptureMatch(), temp = SavePath + ".tmp";
             System.IO.File.WriteAllText(temp, json);
@@ -301,13 +393,20 @@ namespace JustSmash
             else System.IO.File.Move(temp, SavePath);
             feedback = "Match saved"; BootDiagnostics.Log("save", "snapshot saved");
         }
-        public void LoadMatch() { RestoreMatch(System.IO.File.ReadAllText(SavePath)); }
+        public void LoadMatch()
+        {
+            if (careerMatchId != null) throw new System.InvalidOperationException("Muat karier dari slot");
+            RestoreMatch(System.IO.File.ReadAllText(SavePath));
+        }
         void OnApplicationPause(bool paused)
         {
+            if (paused) calendarJob.RequestStop();
             if (!paused) return; // Resume remains explicit; never advance behind an OS overlay.
             ClearGameplayInput();
-            if (Match != null && Match.Winner < 0) RunMenuAction("Save");
+            if (Match != null && (Match.Winner < 0 || (careerMatchId != null && !careerResultSaved))) RunMenuAction("Save");
+            string pendingNotice = careerMatchId != null && !careerResultSaved ? menuNotice : null;
             if (screen == GameScreen.Playing || screen == GameScreen.Training) OpenUi(GameScreen.Pause);
+            if (!string.IsNullOrEmpty(pendingNotice)) menuNotice = pendingNotice;
             Time.timeScale = 0;
         }
         public bool Flying => flying;
@@ -318,7 +417,8 @@ namespace JustSmash
         public static Vector3 CourtPoint(Vector2 direction, float power)
         {
             direction = Vector2.ClampMagnitude(direction, 1);
-            return new Vector3(direction.x == 0 ? 0 : direction.x < 0 ? -1.8f : 1.8f, 0, direction.y < -.33f ? 1.1f : direction.y > .33f ? 5.8f : 3.5f);
+            float x = Mathf.Abs(direction.x) < AimNeutralX ? 0 : direction.x < 0 ? -1.8f : 1.8f;
+            return new Vector3(x, 0, direction.y < -.33f ? 1.1f : direction.y > .33f ? 5.8f : 3.5f);
         }
         public static Vector3 StepVelocity(Vector3 v, float dt) => v + (Physics.gravity - BootDiagnostics.Current.drag * v.magnitude * v) * dt;
         public static Vector3 ElbowPosition(Vector3 shoulder, Vector3 hand, float upper, float lower)
@@ -453,12 +553,12 @@ namespace JustSmash
             var hall = ArenaMaterial(new Color(.075f, .12f, .20f));
             var wall = ArenaMaterial(new Color(.065f, .09f, .13f));
             var beam = ArenaMaterial(new Color(.09f, .12f, .16f));
-            ArenaPart("HallFloor", new Vector3(0, -.055f, 0), new Vector3(24, .1f, 38), hall);
-            ArenaPart("HallBackWall", new Vector3(0, 4, 16), new Vector3(24, 8, .2f), wall);
-            foreach (float side in new[] { -1f, 1f })
+            ArenaPart("HallFloor", new Vector3(0, -.055f, 0), new Vector3(34, .1f, 38), hall);
+            foreach (int side in new[] { -1, 1 })
             {
-                ArenaPart("HallSideWall", new Vector3(side * 10, 4, 0), new Vector3(.2f, 8, 28), wall);
-                for (int i = -1; i <= 2; i++) ArenaPart("HallBeam", new Vector3(side * 9.8f, 4, i * 6), new Vector3(.22f, 8, .22f), beam);
+                ArenaPart(side > 0 ? "HallBackWall" : "HallReturnWall", new Vector3(0, 4, side * 18.8f), new Vector3(34, 8, .2f), wall);
+                ArenaPart("HallSideWall", new Vector3(side * 17, 4, 0), new Vector3(.2f, 8, 38), wall);
+                for (int i = -2; i <= 2; i++) ArenaPart("HallBeam", new Vector3(side * 16.8f, 4, i * 6), new Vector3(.22f, 8, .22f), beam);
             }
             ArenaPart("Court", new Vector3(0, -.05f, 0), new Vector3(8, .1f, 16), CourtSurface());
             var white = new Color(.93f, .93f, .89f);
@@ -544,6 +644,7 @@ namespace JustSmash
         }
         public void Feed(string kind)
         {
+            if (careerMatchId != null) return;
             SkipReplay(); replay.Clear();
             EnterTraining();
             shuttle.position = kind == "Net" ? new Vector3(0, 2, 1) : new Vector3(0, 3.4f, 4);
@@ -573,7 +674,6 @@ namespace JustSmash
         {
             if (!float.IsFinite(power) || power < 0 || power > 1) throw new System.ArgumentOutOfRangeException(nameof(power));
             if (Time.timeScale == 0 || replaying || flying || (Match != null && (MatchState != "Serving" || !HumanServe))) return;
-            lastHitter = 0; lastPlayer = 0;
             if (flowStage == "Warmup" || flowStage == "GameEnd" || flowStage == "Interval" || flowStage == "ChangeEnds") return;
             flowStage = null;
             if (Match != null) { MatchState = "Rally"; serviceFlight = true; }
@@ -582,33 +682,60 @@ namespace JustSmash
             // power: 0 (short serve) to 1 (flick/deep serve)
             float targetZ = Mathf.Lerp(2.2f, 5.8f, power);
             float flightArc = Mathf.Lerp(1.1f, 1.6f, power);
-            velocity = LaunchVelocity(shuttle.position, EndPoint(new Vector3(-serveSide * 1.3f, .04f, targetZ)), flightArc);
-            PlaySound("racket", power < .35f ? "Net" : "Clear");
+            var outgoing = LaunchVelocity(shuttle.position, EndPoint(new Vector3(-serveSide * 1.3f, .04f, targetZ)), flightArc);
             flying = true;
-            MarkLanding();
+            CommitHit(0, "Serve", outgoing, power < .35f ? "Net" : "Clear");
             feedback = power < .35f ? "Short serve" : power < .7f ? "Drive serve" : "Flick serve";
-            contact = shuttle.position; swingAt = Time.time; lastStroke = "Serve";
-            playerVisual.Present("Serve", 0, contact, Vector3.zero, jumpY, landingWeight);
         }
         public void SetAnalog(Vector2 value)
         {
             if (!float.IsFinite(value.x) || !float.IsFinite(value.y)) throw new System.ArgumentOutOfRangeException(nameof(value));
             analog = Vector2.ClampMagnitude(value, 1);
-            if (analog.sqrMagnitude > .01f) lastAim = analog;
+            lastAim = analog;
         }
         public void BeginShot(string kind)
         {
             if (System.Array.IndexOf(shots, kind) < 0) throw new System.ArgumentException("Invalid stroke");
             if (Time.timeScale == 0 || replaying || (Match != null && MatchState != "Rally")) return;
-            stroke = kind; shotAim = lastAim; charging = true; chargedAt = Time.time;
+            stroke = kind; shotAim = analog; charging = true; chargedAt = Time.time;
             if (BootDiagnostics.Current.inputLogging) BootDiagnostics.Log("input", "charge " + kind);
         }
         public void TapShot(string kind)
         {
             if (Time.timeScale == 0 || replaying || (Match != null && MatchState != "Rally")) return;
             int index = System.Array.IndexOf(shots, kind);
-            shotIntent.Queue(index, lastAim, .5f, Time.time);
+            shotIntent.Queue(index, analog, .5f, Time.time);
             TryBufferedShot();
+        }
+        internal readonly struct CommittedHit
+        {
+            public readonly long sequenceId;
+            public readonly int actorId;
+            public readonly string stroke;
+            public readonly Vector3 contactWorld, incomingVelocity, outgoingVelocity;
+            public readonly double simulationTime;
+            public CommittedHit(long sequence, int actor, string shot, Vector3 point, Vector3 incoming, Vector3 outgoing, double time)
+            {
+                sequenceId = sequence; actorId = actor; stroke = shot; contactWorld = point;
+                incomingVelocity = incoming; outgoingVelocity = outgoing; simulationTime = time;
+            }
+        }
+        internal CommittedHit LastCommittedHit { get; private set; }
+        // Called only after a legal live hit. Replay and restore only sample the recorded pose/flight.
+        void CommitHit(int actor, string shot, Vector3 outgoing, string impact = null)
+        {
+            var hit = new CommittedHit(LastCommittedHit.sequenceId + 1, actor, shot, shuttle.position, velocity, outgoing, Time.timeAsDouble);
+            LastCommittedHit = hit; velocity = hit.outgoingVelocity; lastPlayer = actor; lastHitter = actor % 2;
+            float stamp = (float)hit.simulationTime;
+            switch (actor)
+            {
+                case 0: lastStroke = shot; contact = hit.contactWorld; swingAt = stamp; break;
+                case 1: opponentStroke = shot; opponentContact = hit.contactWorld; aiContactAt = stamp; break;
+                case 2: partnerStroke = shot; partnerContact = hit.contactWorld; partnerAt = stamp; break;
+                case 3: secondStroke = shot; secondContact = hit.contactWorld; secondAt = stamp; break;
+            }
+            Visual(actor).Present(hit.stroke, 0, hit.contactWorld, Vector3.zero, actor == 0 ? jumpY : 0, actor == 0 ? landingWeight : 0);
+            MarkLanding(); PlaySound("racket", impact ?? hit.stroke);
         }
         public float LastTiming { get; private set; }
         public float LastContact { get; private set; }
@@ -620,11 +747,11 @@ namespace JustSmash
             if (Match != null && (MatchState != "Rally" || lastHitter == 0 || !CanReceive(0))) return false;
             var local = shuttle.position - player.position;
             bool overhead = stroke == "Smash" || stroke == "Clear" || stroke == "Drop";
-            float minY = overhead ? 1.45f : .25f, maxY = overhead ? 2.8f : 1.9f;
             float reach = new Vector2(local.x, local.z).magnitude;
-            if (!flying || !playerVisual.CanReach(shuttle.position, stroke))
+            string failure = HitEnvelope.Failure(player, shuttle.position, stroke);
+            if (!flying || failure.Length != 0)
             {
-                feedback = "Poor | miss: " + (!flying ? "shuttle inactive" : reach > 1.15f ? "outside reach" : "contact height");
+                feedback = "Poor | miss: " + (!flying ? "Kok tidak aktif" : failure);
                 BootDiagnostics.Log("hit", feedback + " reach=" + reach.ToString("F2") + " height=" + local.y.ToString("F2")); return false;
             }
 
@@ -652,27 +779,27 @@ namespace JustSmash
             duration = Mathf.Clamp(duration * Mathf.Lerp(1.08f, .92f, power), .2f, 3);
 
             target.y = .04f;
-            velocity = LaunchVelocity(shuttle.position, target, duration);
+            target += ContactResponseProfile.Offset(local, velocity, overhead, (int)EndSign,
+                careerMatchId != null && ActiveCareer != null ? ActiveCareer.technique : 70);
+            var outgoing = LaunchVelocity(shuttle.position, target, duration);
             Energy = Mathf.Max(0, Energy - (stroke == "Smash" ? BootDiagnostics.Current.smashCost : BootDiagnostics.Current.shotCost));
-            lastHitter = 0; lastPlayer = 0; serviceFlight = false;
-            MarkLanding();
-            contact = shuttle.position; swingAt = Time.time; lastStroke = stroke;
-            playerVisual.Present(stroke, 0, contact, Vector3.zero, jumpY, landingWeight);
+            serviceFlight = false;
+            CommitHit(0, stroke, outgoing);
             string grade = LastGradeScore >= 85 ? "Excellent" : LastGradeScore >= 65 ? "Good" : LastGradeScore >= 40 ? "Fair" : "Poor";
             SpectacularMoment |= stroke == "Smash" && jumpY > .1f && (grade == "Excellent" || grade == "Good");
-            feedback = grade + " | " + stroke; PlaySound("racket", stroke);
+            feedback = grade + " | " + stroke;
             BootDiagnostics.Log("hit", feedback + " power=" + power.ToString("F2") + " analog=" + analog + " contact=" + contact);
             return true;
         }
         bool ShotReachable => flying && (Match == null || MatchState == "Rally" && lastHitter != 0 && CanReceive(0))
-            && playerVisual.CanReach(shuttle.position, shots[shotIntent.Kind]);
+            && HitEnvelope.Failure(player, shuttle.position, shots[shotIntent.Kind]).Length == 0;
         void TryBufferedShot()
         {
             if (!shotIntent.Pending) return;
             if (Time.time > shotIntent.ExpiresAt)
             {
-                var local = player.InverseTransformPoint(shuttle.position);
-                feedback = new Vector2(local.x, local.z).magnitude > 1.15f ? "Terlalu jauh" : local.y < 1.45f ? "Terlalu rendah" : "Terlalu tinggi";
+                string failure = HitEnvelope.Failure(player, shuttle.position, shots[shotIntent.Kind]);
+                feedback = "Poor | miss: " + (failure.Length == 0 ? "Kontak tidak terjadi" : failure);
                 shotIntent.Clear(); return;
             }
             if (!shotIntent.TryTake(Time.time, ShotReachable, out int kind)) return;
@@ -690,12 +817,15 @@ namespace JustSmash
         {
             uiScale = CanvasScale(Screen.safeArea.size);
             if (moveFinger == -1) stickCenter = DefaultStickCenter;
-            UpdateArena(); UpdateCourtAudio();
-            if (Input.GetKeyDown(KeyCode.Escape)) HandleBack();
+            UpdateArena(); UpdateCourtAudio(); TickCareerCalendar();
+            if (!replaying && Input.GetKeyDown(KeyCode.Escape)) HandleBack();
+            bool wasReplaying = replaying;
+            ReadInput();
             if (replaying) { ReplayTick(); return; }
-            if (!testerOpen) ReadInput();
+            if (wasReplaying) return;
             if (!GameplayInputEnabled) return;
             ContinuePoint(Time.deltaTime);
+            if (replaying) return;
             UpdateDebug();
             // Root height belongs to fixed simulation; rendering samples its current pose.
             AnimateAthlete();
@@ -707,10 +837,10 @@ namespace JustSmash
                 int winner = Match.Winner >= 0 ? Match.Winner : Match.Server;
                 for (int id = 0; id < (Match.Doubles ? 4 : 2); id++) Visual(id).PresentReaction(id % 2 == winner, weight);
             }
-            if (Match != null && Match.Winner >= 0)
+            if (ShowMatchResult)
             {
-                var winner = Actor(Match.Winner);
-                var centre = winner.position;
+                if (careerMatchId != null && !careerResultSaved && string.IsNullOrEmpty(menuNotice)) RecordCareerResult();
+                var centre = Actor(careerMatchId != null ? 0 : Match.Winner).position;
                 Vector3 span = Vector3.zero;
                 if (Match.Doubles) { span = Actor(Match.Winner + 2).position - centre; centre += span * .5f; }
                 view.fieldOfView = 42;
@@ -721,10 +851,7 @@ namespace JustSmash
                 view.transform.position = focus + new Vector3(0, .35f, -end * distance);
                 view.transform.LookAt(focus); return;
             }
-            var cam = EndPoint(new Vector3(.2f, 4f + jumpY * .5f, -14.2f - jumpY * .4f));
-            // Change ends must not interpolate through the court and clip both athletes.
-            view.transform.position = view.transform.position.z * cam.z < 0 ? cam : Vector3.Lerp(view.transform.position, cam, Time.deltaTime * 6);
-            view.transform.LookAt(EndPoint(new Vector3(.2f, jumpY * .15f, -1)));
+            ApplyGameplayCamera(false);
         }
         [System.Serializable] struct ReplayFrame
         {
@@ -736,7 +863,7 @@ namespace JustSmash
             public float pElapsed, oElapsed, pJump, pLand, pTravel, oTravel;
         }
         readonly System.Collections.Generic.List<ReplayFrame> replay = new System.Collections.Generic.List<ReplayFrame>();
-        bool replaying;
+        bool replaying, pointReplayed;
         float replayAt, replayGameAt;
         double replayGameAtDouble;
         ReplayFrame liveFrame;
@@ -747,7 +874,9 @@ namespace JustSmash
         public bool BeginReplay()
         {
             if (ReplayMode == 2 || replay.Count < 2 || replaying) return false;
+            ClearGameplayInput();
             StopCourtAudio();
+            if (MatchState == "Point" || MatchState == "MatchEnd") pointReplayed = true;
             liveFrame = CaptureFrame();
             liveCameraPosition = view.transform.position; liveCameraRotation = view.transform.rotation;
             replaying = true; replayAt = Time.unscaledTime; replayGameAt = Time.time; replayGameAtDouble = Time.timeAsDouble; return true;
@@ -764,6 +893,7 @@ namespace JustSmash
             double teamElapsed = Time.timeAsDouble - replayGameAtDouble;
             for (int i = 0; i < 4; i++) { teamThink[i] += teamElapsed; teamRefresh[i] += teamElapsed; }
             replaying = false;
+            if (closingReplay) { closingReplay = false; NextPoint(); }
         }
         void ReplayTick()
         {
@@ -773,7 +903,7 @@ namespace JustSmash
             {
                 view.transform.position = new Vector3(8, 4, 0);
                 view.transform.LookAt(new Vector3(0, 1, 0));
-                if (elapsed >= passDuration)
+                if (elapsed >= passDuration && !closingReplay)
                 {
                     view.transform.SetPositionAndRotation(liveCameraPosition, liveCameraRotation);
                     elapsed -= passDuration;
@@ -858,8 +988,7 @@ namespace JustSmash
             string reason = cause == PointCause.NetTouch ? "net touch" : cause == PointCause.BodyTouch ? "body touch" : "shuttle below net";
             pointCause = cause;
             flying = charging = serviceFlight = reviewAvailable = false;
-            velocity = Vector3.zero; Match.AwardPoint(1 - athlete);
-            MatchState = Match.Winner >= 0 ? "MatchEnd" : "Point";
+            velocity = Vector3.zero; ScorePoint(1 - athlete);
             feedback = "Fault | " + reason;
             BootDiagnostics.Log("scoring", "fault " + reason + " player=" + athlete); PlaySound("whistle");
         }
@@ -953,11 +1082,8 @@ namespace JustSmash
                     if (serviceFlight && !legalService) { feedback = "Fault | service area"; reviewAvailable = false; }
                     pointCause = serviceFlight && !legalService ? PointCause.ServiceArea : announcedIn ? PointCause.In : PointCause.Out;
                     serviceFlight = false;
-                    Match.AwardPoint(winner); BootDiagnostics.Log("scoring", "point winner=" + winner); PlaySound("score");
-
-                    MatchState = Match.Winner >= 0 ? "MatchEnd" : "Point";
+                    ScorePoint(winner); BootDiagnostics.Log("scoring", "point winner=" + winner); PlaySound("score");
                     shuttle.position = after;
-                    if (SpectacularMoment && ReplayMode != 2) BeginReplay();
                 }
             }
             shuttle.position = after;
@@ -967,24 +1093,20 @@ namespace JustSmash
             shadow.localScale = Vector3.Lerp(new Vector3(.14f, .005f, .14f), new Vector3(.06f, .005f, .06f), h / 6f);
             landingShadow.gameObject.SetActive(flying);
         }
-        Rect StickRect => new Rect(stickCenter.x - 95, stickCenter.y - 95, 190, 190);
+        Rect StickRect => VisibleStickRect;
         Rect JumpRect => ControlRect(6, new Vector2(UiWidth, UiHeight));
         Rect ShotRect(int i) => ControlRect(i + 1, new Vector2(UiWidth, UiHeight));
-        readonly string[] shots = { "Smash", "Clear", "Drop", "Net", "Lift" };
+        static readonly string[] shots = { "Smash", "Clear", "Drop", "Net", "Lift" };
         Rect ServeRect => ControlRect(7, new Vector2(UiWidth, UiHeight));
         void PointerDown(int id, Vector2 point)
         {
+            RecordTouchDown(id, point);
             if (UiPointerDown(id, point) || !GameplayInputEnabled || testerOpen) return;
-            bool insideStick = StickRect.Contains(point);
-            bool leftSide = point.x < UiWidth * .48f && point.y > 160 && !ServeRect.Contains(point);
-            if ((insideStick || leftSide) && moveFinger == -1)
+            if (moveFinger == -1 && CanStartStick(point))
             {
                 moveFinger = id;
                 if (JoystickMode == "Fixed")
-                {
-                    Vector2 delta = point - stickCenter;
-                    SetAnalog(Vector2.ClampMagnitude(delta / 70f, 1f) * new Vector2(1, -1));
-                }
+                    SetAnalog(ReadStickDrag(point));
                 else
                 {
                     stickCenter = point;
@@ -997,28 +1119,43 @@ namespace JustSmash
         }
         void PointerMove(int id, Vector2 point)
         {
-            menuPoint = point;
+            if (menuFinger == -1 || id == menuFinger) menuPoint = point;
+            DragTournament(id, point);
+            if (screen == GameScreen.CareerSlots && id == menuFinger && menuAction?.StartsWith("Slot ", System.StringComparison.Ordinal) == true)
+            {
+                float drag = careerSlotDragY - point.y;
+                careerSlotDragged |= Mathf.Abs(drag) > 14;
+                if (careerSlotDragged) careerSlotOffset = Mathf.Clamp(careerSlotDragStart + Mathf.RoundToInt(drag / 78), 0, MaxCareerSlotOffset);
+            }
+            RecordTouchMove(id, point);
             if (!GameplayInputEnabled) return;
             if (id == moveFinger)
-            {
-                Vector2 delta = point - stickCenter;
-                SetAnalog(Vector2.ClampMagnitude(delta / 70f, 1f) * new Vector2(1, -1));
-            }
+                SetAnalog(ReadStickDrag(point));
             if (id == jumpFinger) { jumpDrag = point; for (int i = 0; i < shots.Length; i++) if (ShotRect(i).Contains(point) && (!charging || stroke != shots[i])) BeginShot(shots[i]); }
         }
         void PointerUp(int id)
         {
-            if (UiPointerUp(id) || !GameplayInputEnabled) return;
-            if (id == moveFinger) { moveFinger = -1; analog = Vector2.zero; stickCenter = DefaultStickCenter; }
+            RecordTouchUp(id);
+            if (UiPointerUp(id)) return;
+            if (!GameplayInputEnabled)
+            {
+                if (id == moveFinger) { moveFinger = -1; SetAnalog(Vector2.zero); stickCenter = DefaultStickCenter; }
+                if (id == shotFinger) shotFinger = pressedShot = -1;
+                if (id == jumpFinger) { charging = false; jumpFinger = -1; jumpHeld = false; }
+                if (id == serveFinger) CancelServe();
+                return;
+            }
+            if (id == moveFinger) { moveFinger = -1; SetAnalog(Vector2.zero); stickCenter = DefaultStickCenter; }
             if (id == shotFinger) { ReleaseShot(); shotFinger = pressedShot = -1; }
             if (id == jumpFinger) { if (charging) ReleaseShot(); jumpFinger = -1; jumpHeld = false; }
             if (id == serveFinger) { ReleaseServe(); serveFinger = -1; }
         }
         void PointerCancel(int id)
         {
+            RecordTouchUp(id);
             if (id == menuFinger) { menuFinger = -1; menuAction = null; }
             if (id == shotFinger || id == jumpFinger) { shotIntent.Clear(); charging = false; }
-            if (id == moveFinger) { moveFinger = -1; analog = Vector2.zero; stickCenter = DefaultStickCenter; }
+            if (id == moveFinger) { moveFinger = -1; SetAnalog(Vector2.zero); stickCenter = DefaultStickCenter; }
             if (id == shotFinger) shotFinger = pressedShot = -1;
             if (id == jumpFinger) { jumpFinger = -1; jumpHeld = false; }
             if (id == serveFinger) CancelServe();
@@ -1026,24 +1163,29 @@ namespace JustSmash
         void ReadInput()
         {
             if (testerOpen) return;
+            bool wasReplaying = replaying;
             foreach (var t in Input.touches)
             {
                 var point = (new Vector2(t.position.x, Screen.height - t.position.y) - UiOrigin) / uiScale;
                 if (t.phase == TouchPhase.Began) PointerDown(t.fingerId, point);
                 else if (t.phase == TouchPhase.Canceled) PointerCancel(t.fingerId);
-                else if (t.phase == TouchPhase.Ended) PointerUp(t.fingerId);
+                else if (t.phase == TouchPhase.Ended) { if (t.fingerId == menuFinger) PointerMove(t.fingerId, point); PointerUp(t.fingerId); }
                 else PointerMove(t.fingerId, point);
+                if (wasReplaying && !replaying) return;
             }
             if (Input.touchCount == 0)
             {
                 var point = (new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) - UiOrigin) / uiScale;
+                if (screen == GameScreen.CareerSlots && menuFinger == -1 && new Rect(48, 212, 420, 220).Contains(point) && Input.mouseScrollDelta.y != 0)
+                    careerSlotOffset = Mathf.Clamp(careerSlotOffset - (int)Mathf.Sign(Input.mouseScrollDelta.y), 0, MaxCareerSlotOffset);
                 if (Input.GetMouseButtonDown(0)) PointerDown(-2, point);
                 if (Input.GetMouseButton(0)) PointerMove(-2, point);
-                if (Input.GetMouseButtonUp(0)) PointerUp(-2);
-                if (!GameplayInputEnabled) return;
+                if (Input.GetMouseButtonUp(0)) { PointerMove(-2, point); PointerUp(-2); }
+                if (wasReplaying || !GameplayInputEnabled) return;
                 var keysMove = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
                 if (moveFinger == -1 && (keysMove.sqrMagnitude > 0 || Input.GetKeyUp(KeyCode.W) || Input.GetKeyUp(KeyCode.A) || Input.GetKeyUp(KeyCode.S) || Input.GetKeyUp(KeyCode.D) || Input.GetKeyUp(KeyCode.LeftArrow) || Input.GetKeyUp(KeyCode.RightArrow) || Input.GetKeyUp(KeyCode.UpArrow) || Input.GetKeyUp(KeyCode.DownArrow))) SetAnalog(keysMove);
             }
+            if (!GameplayInputEnabled) return;
             if (Input.GetKeyDown(KeyCode.Space)) Jump();
             if (Input.GetKeyDown(KeyCode.L)) BeginServe();
             if (Input.GetKeyUp(KeyCode.L)) ReleaseServe();
@@ -1062,14 +1204,20 @@ namespace JustSmash
         }
         public Rect ReplayToolbarRect => new Rect(24, 342, 430, 56);
         public float ControlFontSize => 26;
+        SinglesMatch failedSaveMatch;
+        string failedSaveNotice;
         public void RunMenuAction(string action)
         {
             menuNotice = null;
+            bool saved = false;
             try
             {
                 switch (action)
                 {
-                    case "Save": SaveMatch(); menuNotice = "Pertandingan disimpan."; break;
+                    case "Save":
+                        SaveMatch(); saved = careerMatchId == null || !ShowMatchResult || careerResultSaved;
+                        if (saved) menuNotice = "Pertandingan disimpan.";
+                        break;
                     case "Load": LoadMatch(); menuNotice = "Pertandingan dimuat."; break;
                     case "Replay": BeginReplay(); break;
                     case "Skip": SkipReplay(); break;
@@ -1081,6 +1229,11 @@ namespace JustSmash
             catch (System.UnauthorizedAccessException e) { feedback = "File access denied: " + e.Message; menuNotice = "Akses berkas ditolak. Periksa izin penyimpanan."; }
             catch (System.ArgumentException e) { feedback = "Invalid save: " + e.Message; menuNotice = action == "Load" ? "Data simpan tidak valid. Pertandingan tidak diubah." : "Aksi tidak valid."; }
             catch (System.InvalidOperationException e) { feedback = e.Message; menuNotice = action == "Save" && Match == null ? "Belum ada pertandingan untuk disimpan." : "Aksi tidak dapat dijalankan."; }
+            if (action == "Save")
+            {
+                failedSaveMatch = saved ? null : Match;
+                failedSaveNotice = saved ? null : menuNotice;
+            }
         }
         bool creditsOpen;
         string CreditsText => "JUST SMASH - exhibition build\n\nCharacter: NPC Casual Set 00 (c) Chepatack\nUnity Asset Store EULA - embedded distribution only, no redistribution\nRacket and room: Joseph SARDIN / BigSoundBank (CC0)\nApplause: Dorian CLAIR / BigSoundBank (CC0)\nOther SFX, court, athletes, shuttle: original project source\nEngine: Unity 6000.3\n\nOffline: no network, no analytics, no data collection.\nSaves stay on this device.\nDistribution: personal only - do not redistribute this APK.\n\nDisplay font: Anton / Vernon Adams.\n" + Resources.Load<TextAsset>("Fonts/Anton-OFL").text;

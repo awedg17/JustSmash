@@ -55,11 +55,8 @@ namespace JustSmash
                 if (Time.time < serveReadyAt) return;
                 shuttle.position = opponent.position + opponent.TransformDirection(new Vector3(.35f, 1, .45f));
                 float side = Match.Points[1] % 2 == 0 ? 1 : -1;
-                velocity = LaunchVelocity(shuttle.position, EndPoint(new Vector3(side * 1.3f, .04f, -4.5f)), 1.5f);
-                serviceFlight = flying = true; lastHitter = 1; MatchState = "Rally";
-                aiContactAt = Time.time; opponentContact = shuttle.position; opponentStroke = "Serve";
-                opponentVisual.Present(opponentStroke, 0, opponentContact, Vector3.zero, 0, 0);
-                MarkLanding(); PlaySound("racket", "Serve");
+                serviceFlight = flying = true; MatchState = "Rally";
+                CommitHit(1, "Serve", LaunchVelocity(shuttle.position, EndPoint(new Vector3(side * 1.3f, .04f, -4.5f)), 1.5f));
                 return;
             }
             if (MatchState != "Rally" || !flying) return;
@@ -85,7 +82,7 @@ namespace JustSmash
             if (shuttle.position.z * EndSign < .15f || velocity.y >= 0 || Time.time - aiContactAt < .3f) return;
             float height = shuttle.position.y;
             string shot = height >= 1.45f ? "Clear" : "Lift";
-            if (!opponentVisual.CanReach(shuttle.position, shot)) return;
+            if (HitEnvelope.Failure(opponent, shuttle.position, shot).Length != 0) return;
             // ponytail: one forecourt open-space choice; expand only from observed rally gaps.
             if (Difficulty != "Easy" && height >= 1 && height < 1.45f && opponent.position.z * EndSign < 2 && player.position.z * EndSign < -4) shot = "Net";
             else if (Difficulty == "Hard" && height > 1.9f && opponent.position.z * EndSign < 4.8f) shot = "Smash";
@@ -95,12 +92,13 @@ namespace JustSmash
             Vector3 target = new Vector3(Mathf.Clamp(x + OpponentNoise() * profile.AimError, -2.35f, 2.35f), .04f, -z * EndSign);
             float distance = Vector2.Distance(new Vector2(shuttle.position.x, shuttle.position.z), new Vector2(target.x, target.z));
             float duration = shot == "Net" ? .82f + .04f * distance + Mathf.Max(0, 1.8f - height) * .18f : shot == "Smash" ? .8f : shot == "Drop" ? 1.15f : 1.65f;
-            velocity = LaunchVelocity(shuttle.position, target, duration);
+            target += ContactResponseProfile.Offset(shuttle.position - opponent.position, velocity,
+                shot == "Clear" || shot == "Smash" || shot == "Drop", -(int)EndSign, 70);
+            var outgoing = LaunchVelocity(shuttle.position, target, duration);
             OpponentEnergy = Mathf.Max(0, OpponentEnergy - (shot == "Smash" ? BootDiagnostics.Current.smashCost : BootDiagnostics.Current.shotCost));
             BootDiagnostics.Log("AI", "return " + Difficulty + " " + shot);
-            lastHitter = 1; serviceFlight = false; aiContactAt = Time.time; opponentContact = shuttle.position; opponentStroke = shot;
-            opponentVisual.Present(opponentStroke, 0, opponentContact, Vector3.zero, 0, 0);
-            MarkLanding(); PlaySound("racket", shot);
+            serviceFlight = false;
+            CommitHit(1, shot, outgoing);
         }
     }
 }

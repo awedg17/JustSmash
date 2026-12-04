@@ -9,6 +9,10 @@ Unity badminton mobile game. Offline, Android landscape, singles + ganda putra, 
 
 Mulai dari sini tiap sesi. Urutan baca: halaman ini → [[SESSION_HANDOFF]] (checkpoint terbaru) → [[AI_RULES]] (batas kerja) → [[05_DECISION_REGISTER]] (keputusan aktif) → dokumen sesuai task.
 
+Untuk sesi **koreksi R3**, mulai dari [runbook eksekusi lintas sesi](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan [lampiran R3 asli](../.hermes/plans/JustSmash_Correction_Plan_R3_2026-11-30.md). Keduanya dokumen rencana. Saat eksekusi diizinkan, ambil checkpoint R3 terakhir atau mulai K00 jika belum ada; hasil R2 dan catatan lama di bawah bukan bukti kelulusan R3.
+
+Checkpoint Career terbaru: **seleksi National Circuit sampai hasil kualifikasi 11 Januari** teruji dari Boot (Editor PC). Untuk run, batas bukti dan langkah berikut lihat [[SESSION_HANDOFF]] dan [[TESTING]].
+
 ## Dokumen sumber
 
 | Note | Fungsi |
@@ -28,6 +32,8 @@ Mulai dari sini tiap sesi. Urutan baca: halaman ini → [[SESSION_HANDOFF]] (che
 | [[UI_REFERENSI]] | Screenshot referensi terverifikasi |
 
 ## Status aktif
+
+- Polish sebelum rilis: alasan kontak/HUD dan patch siku/crowd terpasang, 29/29 focused Unity PASS. Kandidat smash enam fixture kedua ujung cocok .68/tanpa solusi/.66, diekspor terpisah lalu dikeluarkan dari source aktif; belum build/push. Tiga klip before/after 1x berisi audio game tersedia, AV drift capture tetap dilaporkan. [[Release-Polish]] memuat hasil dan batas penerimaan.
 
 - T4e foot-state216cases max.370000362m→0;48invalid+56replaychecksPASS. Actual render boundary now proves foot pose restored:24,164pixels→0. Snapshot1500frames failed old1Mlimit;bounded8Mguard26testsPASS. Previous full20Edit+248/250Play,two knownlunge;predates guard. Replay recorder boundary fixed:87.67→11.67ms AVgap,12scenarios/1683frames decode+browser1xPASS0drops(muted). Natural-motion/listening still open. See [[SESSION_HANDOFF]].
 

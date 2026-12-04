@@ -1,3 +1,49 @@
+## R3: Beranda kehabisan agenda setelah edisi 2027
+
+`BuildSeason(2028)` sudah bisa membuat jadwal, tetapi `CreateV2` hanya menyimpan 2027 dan `AdvanceDays` tidak pernah meminta musim berikut. Pada 19 Desember 2027 slot baru yang melewati semua undangan Local mendapat `NextAgendaDay = -1`. Perbaikan di `Career.cs` dan `CareerCalendar.cs`: siapkan musim sebelum jendela daftar Januari, simpan jadwal beserta tanggal dalam transaksi yang sama, dan jangan mengganti edisi yang sudah punya ID. Jadwal 2027 dipertahankan. Kasus RED dan hasil terverifikasi sampai receipt QF Januari ada di [TESTING](TESTING.md). Seleksi National tetap masalah terpisah.
+
+## R3: tes rekaman mencari Kredit di Home
+
+Fixture lama `FullUiAndGameAudioCaptureSmoke` keluar dari Pengaturan sebelum mencoba membuka Kredit. Tombol memang tidak ada di Home. Fixture kini membuka Kredit dari Pengaturan, memeriksa tujuan setiap aksi, dan menyimpan frame Kembali/Lanjut dengan nama berbeda. Game dan susunan menu tidak diubah. Bukti RED 0/1 dan perbaikan 1/1 di `docs/TESTING.md`.
+
+## R3: jalur awal nasional tidak bisa dipilih
+
+`Career.Starts` hanya punya dua entri yang juga dipakai slot legacy. Memilih jalur ketiga di UI kembali ke `Klub Kota`; `CreateV2(0, 2)` ditolak validasi. `Career.cs` dan `CourtCareer.cs` kini membedakan asal musiman dari legacy. Lisensi melekat pada asal slot atau diperoleh dari hasil Local, tanpa mencatat hasil fiktif. Saat menyimpan, perubahan asal slot ditolak. Tes `national-start-*` dan dua XML integrasi ada di `docs/TESTING.md`. Regresi jumlah edisi juga diperbarui dengan hitungan terpisah untuk Local, National, dan edisi lain.
+
+**Pembaruan 1 Desember 2026: seleksi dan kekalahan kualifikasi terverifikasi lokal.** Pada baseline, request nasional tidak punya operasi untuk menutup seleksi dan tombol `Ikuti seleksi` lebarnya 0. `CareerQualification` kini mengunci peserta memakai ranking domestik yang sudah terbit; `CourtTournament` menerbitkan hasil melalui transaksi slot yang sama dengan laga. Kedua XML `national-selection-*-red` dipertahankan. Run `national-slot-selection-edit` (6/6) dan `national-slot-selection-court` (2/2) membuktikan jalur yang sebelumnya gagal, termasuk status menunggu saat lock ditahan dan lawan yang sama setelah reload. Skenario ini tidak mendiagnosis pemilik lock intermiten lama. Rincian di [TESTING](TESTING.md).
+
+## R3: lisensi finalis tidak membuka pendaftaran National Circuit
+
+`BuildSeason` tidak memuat edisi National Circuit, `RequestEntry` hanya menerima Local Open, dan browser membatasi aksi ke satu `NextEntryId`. Kalender kini memuat edisi nasional pekan kedua setiap empat pekan. Tombol memakai ID edisi yang terlihat dan memublikasikan permintaan sesudah save berhasil. Jika tenggat bertepatan dengan final Local, laga tetap tersedia sebelum keputusan nasional. Dua kegagalan awal dan hasil perbaikan ada di `docs/TESTING.md`. Bagian pendaftaran teratasi; seleksi peserta dan pengisian bagan masih terbuka.
+
+## R3: finalis Local langsung mendapat angka #63 pada Sabtu
+
+`Career.TierRank(0)` memakai 64 ambang tetap. Finalis mendapat #63 sebelum publikasi Senin, meski hasil delapan peserta sudah disimpan. Pada slot musiman, klasemen Local kini membaca bagan selesai dan mengambil sepuluh penempatan tertinggi per atlet yang belum berumur 364 hari. Tab Peringkat memakai data publikasi yang sama untuk tabel dan rincian. Ambang legacy tetap untuk jalur lama. Regresi dan frame: `local-standings-domain-integrated/` dan `local-standings-court-integrated/`; lihat `docs/TESTING.md`. Jangan gunakan urutan peserta Local untuk seleksi nasional.
+
+## R3: finalis tanpa gelar tidak mendapat lisensi di layar Career
+
+Slot musiman sudah menyimpan pemenang semifinal di bagan dan history, tetapi syarat di UI membaca `unlocked`, counter gelar legacy. `Career.NationalAccessResult` sekarang mengambil receipt semifinal Local yang dimenangkan atlet di slot itu. Hasil layar memberi tahu pemain pada commit tersebut; Peringkat membaca sumber yang sama. Perilaku legacy tetap. Ditutup untuk jalur finalis pada `finalist-licence-domain-green/` dan `finalist-licence-court-green/`; entry National Circuit dan jalur ranking domestik masih terpisah. Detail di `docs/TESTING.md`.
+
+## R3: joystick pertandingan setelah Jeda
+
+`MobileInputTests.PauseCancelsHeldControlsAndResetsFloatingStick` gagal sesudah HUD diganti: selisih pusat 28,04089 unit input, batas <0,001. `OpenUi` mengosongkan input sebelum mengganti layar, jadi pusat istirahat yang disimpan masih milik pertandingan. Ganti layar dahulu, lalu batalkan input dan hitung pusat tujuan. Regresi kini menahan joystick yang benar sebelum Jeda serta memeriksa pusat pada frame pertama Lanjut. Tes ini lulus di `evidence/r3/r3-20261130-153621/match-hud-rally-green/results.xml`; ambang tetap.
+
+## R3: pilihan rambut dan framing wajah Career
+
+Ditutup lokal pada 30 November 2026. `CourtCareer.EditAppearance` mengubah field band saat pemain memilih Gaya rambut. Pilihan sekarang menulis `hairMeshId`; field lama tetap menyimpan band. Di kamera close-up, pusat setinggi 1,48 m menempatkan rambut di belakang Kembali. Pusat close-up kini 1,66 m; kamera pertandingan tidak berubah. `appearance-framing-red/` dan `appearance-framing-integrated/` membuktikan perbedaannya. Ukuran dan cakupan tercatat di `docs/TESTING.md`.
+
+## R3: papan arena, crowd dan parity ganda
+
+- DITUTUP LOKAL (`board-perspective/`, 4/4, 49,36 px tanpa mengubah ambang). Reproduksi awal: papan 3,2×1,2 m dua baris tampak di frame 960×540 tetapi `PhysicalScoreboardStaysReadableFromActualMatchCamera` mengukur 19,22 px pada tinggi 471 px; target historis tiga baris ≥48 px. Pertahankan buktinya, jangan memperbesar HUD/lapangan untuk meloloskan angka.
+- Lokasi crowd dan bot ganda: reproduksi, koreksi dan hasil terarah di `docs/TESTING.md` (R3).
+
+## Kontak/pose/crowd release polish — 2026-11-25
+
+- CLOSED_LOCAL_VERIFIED: buffer menebak tinggi minimum overhead 1.45 m untuk semua stroke dan release menebak jarak horizontal. Sekarang alasan berasal dari keputusan stroke-specific yang sama dengan `CanReach`. 24 kombinasi dua ujung dan buffer sukses sebelum expiry/notice priority PASS; kontak sah tetap tick sama, miss tanpa biaya energi/audio. Run focused29/29, sumber/data tetap.
+- Patch siku/crowd lampiran diterapkan: ready wrist di depan, siku turun; enam mesh statis/satu material dengan lifecycle cleanup. Tes pose/motion/arena PASS; Home350s dan still render kedua ujung diperiksa. Kualitas motion/audio masih keputusan pemilik, bukan ditutup oleh tes struktur.
+- Kandidat smash terpisah: grid .40–1.00/.02, vy<=0, margin .08, nearest old duration; enam fixture Unity .68/none/.66 kedua ujung. Tes6/6 setelah pembanding power memakai jam charge aktual; gagal pertama karena float-clock fixture, bukan product rollback. Tanpa kandidat mempertahankan velocity lama persis. Kandidat sudah keluar dari source aktif, hanya patch untuk persetujuan.
+- Capture: PCM/video source drift56–143ms pada beberapa klip, baseline metadata `lastWall:R`. Raw/failed gate dipertahankan; parser tidak mencipta waktu. MP4 berisi audio game, tidak ditrim/retime/pad. Ini keterbatasan rekaman, bukan bug audio game yang terbukti. Detail [[Release-Polish]]. Save File.Replace lama tetap OPEN.
+
 ## D-063 — T4e foot reconstruction + snapshot capacity (2026-11-23 19:38)
 
 Foot history defect CLOSED_LOCAL_VERIFIED for tested routes:216cases (still/stride/air,3strokes,formats/ends/actors,ApplyFrame/RestoreMatch),maxfoot error baseline0.370000362m→0. New optional plant state retains planted/airborne,left/right world targets; replay reconstruct avoids applying plant movement twice and consumes no footfall.48corrupt live/buffer foot values reject before mutation;v2/v3 missing fields accepted. ReplayTick/SkipReplay/load from replay56checksPASS. Whole T4e remains pending natural-motion/pause/accepted-character gates.

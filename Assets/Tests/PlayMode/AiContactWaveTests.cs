@@ -83,6 +83,32 @@ public class AiContactWaveTests : PreferenceFixture
             Assert.That(Property(court, "SoundEventCount"), Is.EqualTo(audioBefore + 1), "Same contact replayed audio");
         }
     }
+    [UnityTest] public IEnumerator AcceptedContactIsPublishedOnceWithActualFlight()
+    {
+        yield return Boot();
+        var published = type.GetProperty("LastCommittedHit", Hidden | BindingFlags.Public);
+        Assert.That(published, Is.Not.Null, "Pose and sound need the same committed gameplay hit");
+        object Hit() => published.GetValue(court);
+        object Field(object hit, string name) => hit.GetType().GetField(name).GetValue(hit);
+        long Seq() => (long)Field(Hit(), "sequenceId");
+        foreach (bool swapped in new[] { false, true }) foreach (int id in new[] { 0, 1, 2, 3 })
+        {
+            if (id == 0) { Setup(false, swapped, 0); Call("Serve", false); Set("lastHitter", 1); Set("serviceFlight", false); }
+            else ReturnSetup(true, swapped, id, false);
+            var shuttle = (Transform)Get("shuttle");
+            var point = Actor(id).TransformPoint(new Vector3(.3f, 1.1f, .35f)); shuttle.position = point;
+            var incoming = new Vector3(.1f, -1, .2f); Set("velocity", incoming);
+            long before = Seq(); var sound = (int)Property(court, "SoundEventCount");
+            if (id == 0) { Call("BeginShot", "Lift"); Assert.That(Call("ReleaseShot"), Is.EqualTo(true)); } else Call("UpdateOpponent");
+            var hit = Hit(); Assert.That(Seq(), Is.EqualTo(before + 1));
+            Assert.That(Field(hit, "actorId"), Is.EqualTo(id)); Assert.That(Field(hit, "contactWorld"), Is.EqualTo(point));
+            Assert.That(Field(hit, "incomingVelocity"), Is.EqualTo(incoming)); Assert.That(Field(hit, "outgoingVelocity"), Is.EqualTo(Get("velocity")));
+            Assert.That(Field(hit, "simulationTime"), Is.EqualTo(Time.timeAsDouble));
+            Assert.That(Field(hit, "stroke"), Is.EqualTo(Get(id == 0 ? "lastStroke" : id == 1 ? "opponentStroke" : id == 2 ? "partnerStroke" : "secondStroke")));
+            if (id == 0) Assert.That(Call("ReleaseShot"), Is.EqualTo(false)); else Call("UpdateOpponent");
+            Assert.That(Seq(), Is.EqualTo(before + 1)); Assert.That(Property(court, "SoundEventCount"), Is.EqualTo(sound + 1));
+        }
+    }
     [UnityTest] public IEnumerator LegalServesPresentBeforeRenderAtBothEndsForEveryBot()
     {
         yield return Boot();

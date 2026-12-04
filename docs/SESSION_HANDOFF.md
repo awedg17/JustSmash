@@ -1,3 +1,96 @@
+## Checkpoint audit GitHub | 1 Desember 2026 | R3 parsial
+
+Branch `feat/career-singles`. Baca [runbook R3](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan [cara impor aset runtime](../README.md#memulihkan-aset-runtime-setelah-clone). Push ini untuk audit, bukan rilis atau persetujuan merge.
+
+- Terpasang: kalender lintas musim, klasemen Local, pendaftaran dan seleksi National Circuit dengan bagan tersimpan, serta laga kualifikasi pertama. `Assets/Scripts/Career/`, tes world/draw dan metadata ikut. Modul dunia dan draw memiliki tes domain; keberadaannya belum membuktikan seluruh turnamen dunia bisa dimainkan dari UI.
+- Terpasang di build Editor lokal: rambut belah samping dan recovery pukulan atas, reach/event kontak, lapangan samping dan crowd jauh, Home/HUD/Turnamen/Peringkat, serta uGUI/TMP dengan font dan prefab. Rig/pakaian dasar produksi masih NPC Casual Set 00; celana panjang belum diganti. Aset vendor hanya ada pada instalasi lokal yang diuji, bukan pada clone GitHub.
+- XML lokal diperiksa ulang, bukan run Unity baru: seleksi National 6/6 EditMode dan 2/2 PlayMode; world/draw 33/33 pada run modul sebelum integrasi; rollover 11/11 EditMode dan 3/3 PlayMode; atlet/recovery 10/10, HUD 19/19, papan arena 4/4 dan event kontak 6/6 pada run PlayMode terarah terpisah. [TESTING](TESTING.md) berisi nama run dan batas bukti. XML dan capture tidak ikut Git.
+- **Menang kualifikasi belum diuji melalui alur pertandingan.** Uji PlayMode yang lulus menyelesaikan kekalahan dari match point. Berikutnya: menangkan qualifying melalui court, buka ulang slot, cocokkan lawan/ID babak 16 besar dan pastikan hasil/hadiah tidak ganda. Career sampai nomor satu, laga Olimpiade/Thomas, import bersih aset produksi, regresi penuh, video final, APK dan Android masih belum terverifikasi.
+
+## Checkpoint R3 | 1 Desember 2026, 00:13 WIB | National Circuit
+
+**K07, seleksi dan laga kualifikasi pertama: terverifikasi lokal.** Pada slot Career baru, finalis Local bisa memilih National Circuit. Tombol `Ikuti seleksi` baru menerbitkan bagan setelah slot berhasil disimpan. Membuka ulang slot mempertahankan bagan, ID dan lawan. Kalah di kualifikasi 11 Januari tercatat satu kali (+6 SP, 0 poin, 0 hadiah). Uji court menutup laga dari match point; bukan reli natural penuh.
+
+- Basis `feat/career-singles` / `fb91488154aa47355715a2429b59cc0fe000a4cf`, perubahan di working tree. `CareerStore.CreateV2`, `Career.PublishNationalSelection`, `Career.CompleteMatch` dan `TournamentRelease` di `CourtTournament.cs` kini memakai data edisi dan slot yang sama. Rollback per file saja; backup integrasi `.backups/national-fixture_20261130_234603/` dan `.backups/national-slot-wire_20261201_000813/`. Jangan menimpa dirty work lain.
+- Bukti: `evidence/r3/r3-20261130-153621/national-slot-selection-edit/results.xml` (6/6), `national-slot-selection-court/results.xml` (2/2). Manifest 14 input sama. Baseline RED, skenario lock dan hasil per laga di [TESTING](TESTING.md). Editor dilepas. Tidak ada push, build APK atau uji perangkat pada checkpoint ini.
+- **Lanjutan pertama:** buktikan di slot yang sama bahwa menang kualifikasi mengisi tiket 16 besar yang sudah diundi. Buka ulang sebelum laga berikut, cocokkan lawan/ID dan uji bahwa hasil atau hadiah tidak terbayar ulang. Progres internasional sampai nomor satu dunia, rekaman final dan penerimaan Android masih terbuka.
+
+## R3: satu slot dari Desember 2027 sampai hasil Local Open Januari 2028 (checkpoint sebelumnya)
+
+Kalender 2028 sekarang ikut tersimpan saat simulasi mencapai 1 Desember 2027. Jika simpan gagal, tanggal dan kalender lama tetap berlaku. Pada slot yang sama, pemain bisa daftar Local Open pada 20 Desember, konfirmasi pada 1 Januari dan masuk perempat final pada 3 Januari 2028. Buka ulang sebelum laga mempertahankan lawan dan ID pertandingan. Setelah kalah, hasil tersimpan sekali: +6 SP, 18 poin, 180 hadiah. Dalam tes, bulan-bulan awal dipercepat dan laga dimulai dari match point; ini bukan rekaman dua musim natural.
+
+Bukti lokal: `rollover-domain-integrated/results.xml` (11/11) dan `rollover-court-integrated/results.xml` (3/3) di `evidence/r3/r3-20261130-153621/`. Hasil/bagan 2027 tetap sama. Jadwal 2028 mencakup Olimpiade dan Thomas, tetapi laga kedua ajang itu belum terbukti. Berikutnya: seleksi National Circuit berdasarkan ranking domestik, bagan terkunci dan laga qualifying dari Boot. Dua tes seleksi yang gagal tidak termasuk run ini. Belum ada APK final.
+
+## R3: jalur awal Kualifikasi nasional
+
+Dari Boot, `Karier > Tambah slot > Titik awal` kini menawarkan `Kualifikasi nasional`. Pada 4 Januari 2027, atlet bisa memilih sendiri `2027-national-1`. Lisensi berasal dari jalur awal: slot tetap tanpa riwayat, gelar, poin, hadiah atau lawan. Buka ulang slot dan lanjutkan kalender ke 9 Januari: permintaan yang sama tetap `Menunggu seleksi`, dengan tanggal daftar 4 Januari. Local tetap opsional; bila ikut mendaftar Local, tenggat dan laga Local dihormati. Jalur awal slot tersimpan tidak bisa diganti lewat save. Dua pilihan legacy tetap tersedia seperti semula.
+
+Bukti: `evidence/r3/r3-20261130-153621/national-start-domain-integrated/results.xml` (10/10) dan `national-start-court-integrated/results.xml` (5/5). Backup perubahan jalur awal: `.backups/national-start_20261130_205536/`. Regresi empat slot memeriksa 63 ID edisi 2027: 13 Local, 13 National, 37 lainnya.
+
+Seleksi belum lulus. Baseline `national-selection-domain-red` dan `national-selection-court-red` merekam `PublishNationalSelection` yang belum ada dan tombol `Ikuti seleksi` yang tidak tersedia. Keduanya terpisah dari hasil jalur awal di atas. Berikutnya: audit modul world/draw setelah penyerahan beku; integrasikan snapshot domestik, kuota dan bagan sekali per edisi, lalu uji dari Boot sampai laga qualifying. Jangan gunakan peringkat Local sebagai ranking domestik. Belum ada APK final.
+
+## R3: finalis Local dapat mendaftar National Circuit (checkpoint sebelumnya)
+
+Dari Turnamen, finalis bisa memilih `2027-national-1` (11 sampai 15 Januari 2027) hingga 9 Januari. Pendaftaran menyimpan ID atlet, edisi dan tanggal permintaan tanpa memajukan hari. Setelah slot dibuka ulang, detail menampilkan `Menunggu seleksi`, `Didaftarkan: 9 Jan` dan `Undian belum tersedia`. Jika sudah mendaftar pada 8 Januari, final Local pada 9 Januari tetap bisa dimainkan. Menarik permintaan tidak mencabut lisensi.
+
+Bukti: `evidence/r3/r3-20261130-153621/national-request-domain-integrated/results.xml` (22/22 EditMode) dan `national-request-court-integrated/results.xml` (9/9 PlayMode). Frame 1280×720: `national-request-court-integrated/NationalRegistrationUsesTheChosenEditionAndSurvivesBoot-241d9c22/pendaftaran-nasional.png`. Backup: `.backups/national-registration_20261130_195332/`.
+
+Batas saat ini: pada tenggat, pendaftar bisa melihat atau menarik permintaan; belum ada hasil seleksi atau laga nasional. Langkah berikutnya: proses pendaftar di tenggat memakai ranking domestik yang sah dan urutan tunggu tersimpan; kunci bagan, lalu buktikan laga qualifying dari Boot. Jangan memakai #2 Local sebagai ranking nasional atau memberi tempat otomatis kepada finalis.
+
+## R3: peringkat Local Open terbit setiap Senin (checkpoint sebelumnya)
+
+Slot musiman tidak lagi memberi finalis “Kota #63” pada hari final. Peringkat membaca penempatan delapan peserta dari bagan tersimpan. Pada fixture dari Boot, Sabtu 9 Januari 2027 memberi 60 poin hasil dan 600 kredit; publikasi Senin 11 Januari menempatkan Damar Putra di #2 Local Open. Rincian poin menyebut tanggal, edisi, penempatan, dan nilainya. Top 10 dapat dibuka sampai peserta kedelapan, lalu Kembali memulihkan halaman yang tadi dilihat tanpa menulis save.
+
+Bukti: `evidence/r3/r3-20261130-153621/local-standings-domain-integrated/results.xml` (13/13 EditMode), `local-standings-court-integrated/results.xml` (9/9 PlayMode). Empat frame tersimpan di `local-standings-court-integrated/LocalFinalistSeesLicenceOnResultAndAfterReopeningWithoutTitle-90c690de/`. Ini klasemen Local, bukan ranking nasional dari seluruh atlet. Berikutnya: hubungkan lisensi ke pendaftaran tersimpan pada edisi National Circuit yang benar; seleksi dan laga qualifying membutuhkan bukti tersendiri.
+
+## R3: lisensi finalis Local Open di Career musiman sebelumnya
+
+Menang semifinal Local Open memberi lisensi kualifikasi nasional saat hasilnya tersimpan. Tab Peringkat tetap menampilkan lisensi sesudah kalah final dan membuka ulang slot. Sumbernya receipt kemenangan semifinal pertama milik atlet, bukan jumlah gelar, ranking, atau flag baru. Kalah semifinal tidak memberi lisensi; slot lain dan syarat legacy tidak berubah.
+
+Bukti: `evidence/r3/r3-20261130-153621/finalist-licence-domain-green/results.xml` (11/11 EditMode, termasuk poin yang habis setelah 364 hari) dan `finalist-licence-court-green/results.xml` (7/7 PlayMode). Dalam fixture dari Boot, poin terakhir tiap laga diselesaikan lewat court: QF +8 SP, SF +8 SP dan lisensi, kalah final +6 SP, 60 poin, 600 kredit, tanpa gelar. Frame `finalist-licence-court-green/LocalFinalistSeesLicenceOnResultAndAfterReopeningWithoutTitle-fd3127e8/lisensi-finalis.png`. Sepuluh hash input sama selama kedua run. Lisensi ini belum menghasilkan pendaftaran atau pertandingan National Circuit. Langkah Career berikutnya: finalis mendaftar edisi nasional yang benar, lalu memainkan qualifying pada jadwalnya. Ranking musiman lama masih memakai ambang tetap; jangan gunakan angka itu untuk menyeleksi peserta nasional. Pakaian dan framing tetap terbuka di jalur visual.
+
+## R3: tombol servis dan reli aktif di pertandingan
+
+HUD pertandingan sekarang memakai `MatchHud.prefab`. Saat giliran servis pemain, hanya Servis yang menempati petak kanan bawah. Saat reli, petak yang sama menjadi Lompat, dengan lima pukulan di petak lain. Posisi sentuh mengikuti tombol yang digambar. Skor dan nama tim tetap dari `MatchPresentationModel`; Latihan mempertahankan kontrol umpannya. Jeda membatalkan input tertahan dan joystick kembali ke tengah saat lanjut.
+
+Bukti dari Boot di root, save terisolasi: `evidence/r3/r3-20261130-153621/match-hud-rally-green/results.xml`, 19/19 PlayMode terarah. Frame `CaptureRallyHudAcrossFormatsAndEnds-07b88489/singles-near-jump-held.png`: kok di atas net, Lompat aktif, kedua atlet terlihat. Matriks 640×360/320 dp, teks 100/130%, inset kiri/kanan ada di `MatchHudUsesVisibleBoundsAtLargeTextAndCutouts-886e9fe5/`. Pada 320 dp dan 130%, label masih utuh, tetapi panel menutup sebagian garis lapangan; framing kamera terhadap HUD belum selesai. Atlet masih memakai celana panjang. Berikutnya: jersey/shorts pada rig pertandingan. Belum full suite, rekaman final atau APK R3.
+
+## R3: rambut atlet dan pemulihan setelah pukulan atas
+
+Dari Buat Atlet, pemain bisa memilih rambut Klasik atau Belah samping, warna kulit, dan ikat kepala secara terpisah. Pilihan yang disimpan dipakai kembali oleh slot yang sama dan atlet di lapangan perempat final Local Open. Kembali membatalkan edit. Potongan baru memakai mesh rambut Quaternius Standard berlisensi CC0; prefab tubuh dan celana panjang masih versi lama.
+
+Sesudah kontak, lob, drop, dan smash sekarang memakai putaran tumit dan gerak tangan bebas yang berbeda. Kontak serta jangkauan tetap milik gameplay. Di preview wajah, Kembali tidak lagi menutup dahi. `evidence/r3/r3-20261130-153621/appearance-framing-integrated/` menyimpan XML PlayMode (10/10), hash sumber dan tiga frame asli di `CareerHaircutAndBandReachTheSameAthleteAfterReopening-7733b5e8/`. Selanjutnya: jersey/shorts dan HUD di rally; klip di bawah tetap pembanding, belum bukti final.
+
+## R3: rekaman Career Local Open dari Boot
+
+`evidence/r3/r3-20261130-153621/career-rally-checkpoint/JustSmash-Career-Local-Editor.mp4`: Game View PC, input otomatis, 1280×720, 78,644 detik, audio asli dari listener game. Dari pendaftaran sampai undian, pertandingan, Jeda dan kembali ke Beranda. Ada 19 pengembalian oleh pemain otomatis. `av-checkpoint.json` mengikat file dan source ke run ini. SHA-256 MP4: `32656bb750a31c5365b9a1d0487b306708995af727cf8a8905da6bd1f88c2fca`. Frame undian menunjukkan pasangan Bima Santosa / Damar Putra; frame rally masih menunjukkan celana panjang dan HUD lama. Klip ini pembanding integrasi, bukan bukti kostum/HUD R3 final atau pengujian Android.
+
+## R3: tab Turnamen dan simpan laga musiman
+
+Di Boot, Turnamen membaca agenda dan undian dari slot. Pemain dapat menyaring jenis/status, membuka pasangan tiap ronde, lalu kembali ke halaman yang sama tanpa menulis save. `tournament-browser-integrated/` 7/7 PlayMode. Saat slot tidak dapat ditulis, Simpan & keluar tetap di Jeda; setelah Retry, perempat final dilanjutkan dengan skor, lawan dan server yang sama. `career-pause-exit-green/` 5/5. Skor HUD/papan/hasil mengikuti model yang sama, termasuk skor penutup 15:13 selama review (`presentation-model-green/` 8/8). Simulasi kalender menyimpan maksimal satu hari aktif setelah Stop (`slow-calendar-green/` 6/6). Semua XML di `evidence/r3/r3-20261130-153621/`, tiap run terpisah. Belum ada bukti APK R3, visual atlet final, atau peringkat #1 dunia.
+
+## R3: slot, Home dan Local Open dalam Boot
+
+`evidence/r3/r3-20261130-153621/picker-options-green/results.xml` mencatat 6/6 PlayMode. Tombol Opsi di pemilih slot menangani ubah nama, batal, dan konfirmasi hapus salinan tanpa mengubah slot asal. Buka ulang meneruskan perempat final Local Open atau ganda Exhibition dengan skor, server, identitas pemain dan kondisi jeda yang sama. Di kalender musim, 4 Jan mendaftar, 5 Jan konfirmasi, 7 Jan perempat final. Hasil 9/9 domain di `edition-domain-integrated/` terpisah dari tes Boot. Bukti RED tetap di `hub-edition-integrated/`, `local-resume-integrated/` dan `picker-options-red/`.
+
+Checkpoint ini belum memverifikasi outfit saat rally, Career dunia, suite penuh atau APK R3. A tetap memiliki atlet. Pekerjaan HUD dan kompetisi tahap berikut memakai salinan dari `.backups/r3-next_20261130_170134/`; integrator memegang Unity dan penyatuan hasil. Tidak ada push atau akses HP.
+
+## Checkpoint R3 | eksekusi, gelombang pertama | `r3-20261130-153621`
+
+Basis `feat/career-singles@fb91488154aa47355715a2429b59cc0fe000a4cf` + delta lokal. Backup prakerja `.backups/r3-20261130-153621/before.zip`, fingerprint `evidence/r3/r3-20261130-153621/before.json`. K00: D-066 aktif; master asli dan koreksi R3 utuh. K04: dua lapangan samping tanpa physics, tribun jauh saja pada dua end, barrier panjang hilang; frame Boot tunggal/ganda/Latihan di `arena-integrated/`. 5/6 pemeriksaan lulus; papan kecil dua baris hanya 19,22 px pada viewport 471 px vs syarat lama 48 px untuk tiga baris. Jangan tandai keterbacaan/K04 selesai. K02/K10: reach dikunci ke root gameplay (arm baseline 0,573949456 m), tiga bot ganda kini mengikuti offset kontak yang sama; sebelum perbaikan early/ideal identik, sesudahnya 6/6 PlayMode terarah lulus di `contact-green/`.
+
+Pembaruan sesudah checkpoint: `hit-event-green/` 6/6, satu `CommittedHit` untuk semua servis/return sah, pose dan impact persis sekali. `board-perspective/` 4/4. Gate asli 48 px dipertahankan: tepatnya 19,22 menjadi 49,36 px pada tinggi 471 px. Dengan bukti kamera ini, seed 3,2×1,2 m dikalibrasi menjadi 4,6×3,05 m, masih lebih kecil dari papan lama; dua baris `GAME 1` dan `14 : 13` terbaca di render kamera, tidak tertutup penonton. Cacat ukuran papan pada checkpoint awal di atas ditutup lokal.
+
+A/B/C bekerja pada salinan `.backups/r3-20261130-153621/{A,B,C}`; status hasilnya belum diterima di checkpoint ini. Hanya integrator mengedit scene/paket dan menjalankan Unity. Berikutnya: integrasikan aset, Home dan Local Open, lalu verifikasi 4/5/7 Januari dari UI. Belum ada APK R3, hasil HP, penerimaan pemilik atau klaim Career selesai. Tidak push.
+
+## Polish sebelum rilis — 2026-11-25
+
+Kontak memakai satu keputusan tinggi/jangkauan `AthleteVisual.ReachFailure`, juga dipakai `CanReach`, release dan buffer. HUD satu slot dengan hasil poin mengalahkan feedback rally. Patch siku/crowd diterapkan tanpa mengubah badan/kaki, kok, Official15, stamina atau timing kontak.
+
+`green-contact-visual`: 29/29 Unity PASS, sourceDelta=[], dataChanged=false. `green-smash-fixture2`: 6/6 PASS, enam fixture/cermin z cocok .68/tanpa solusi/.66; fallback exact terhadap power aktual. Run kandidat awal 6/7 karena pembanding fixture menganggap charge-clock float tepat .5; koreksi pembanding saja, laporan gagal dipertahankan. Source aktif dikembalikan hash-identik dengan kontak/visual; kandidat+tes khusus hanya `02-smash-candidate-held.patch`, belum build/push. Reconstruction patch dari HEAD diuji exact.
+
+Tiga klip controlled PC before/after 1x dengan game PCM/AAC, tanpa retime/padding: kontak24.042s, smash29.077333s, visual9.727333s. Full decode/strictPTS-DTS/faststart PASS. Browser full muted1x ended/error-null, dropped5/14/0 saat paralel; bukan audible/motion acceptance. Source smash kandidat PCM-video gap132ms, baseline81.67–118.67ms; historical gate FAIL dipertahankan. Tidak mengejar sync sebagai blocker produk D-064. Detail dan jalur bukti: [[Release-Polish]], `evidence/release-polish/deliverables/`. Tidak ada APK/full-suite/device/owner acceptance.
+
 ## D-063 — replay capture boundary verified (2026-11-23 19:55)
 
 Test-only MobileMatchTests capture now starts game PCM at actual first recorded frame and stops after actual final frame,not before ffmpeg launch/after unrelated frame delay. Runtime audio unchanged. wave4-replay-av-boundary1:1/1UnityPASS,12controlled scenarios,1683frames56.031s;PCM56.0426667s,AVduration11.67ms vs87.67ms prior. Strict live34.52ms,packet16.24ms,decode/count/PTS/DTS PASS. No trim/retime/padding. Source/protected unchanged during run;only MobileMatchTests differs since26focused current-runtime checks.

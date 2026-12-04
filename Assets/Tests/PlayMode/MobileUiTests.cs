@@ -16,7 +16,9 @@ public class MobileUiTests : PreferenceFixture
     void Click(string action)
     {
         var rect = (Rect)type.GetMethod("UiActionRect").Invoke(court, new object[] { action });
-        Assert.That(rect.width, Is.GreaterThanOrEqualTo(48));
+        var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+        float minimum = canvas == null ? 48 : 48 * canvas.scaleFactor / (float)type.GetField("uiScale", Hidden).GetValue(court);
+        Assert.That(rect.width, Is.GreaterThanOrEqualTo(minimum - .01f), action + " on " + Get<string>("ScreenName"));
         type.GetMethod("PointerDown", Hidden).Invoke(court, new object[] { 81, rect.center });
         type.GetMethod("PointerUp", Hidden).Invoke(court, new object[] { 81 });
     }
@@ -26,6 +28,126 @@ public class MobileUiTests : PreferenceFixture
         yield return SceneManager.LoadSceneAsync("Boot"); yield return null;
         type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("JustSmash.CourtPrototype")).First(t => t != null);
         court = UnityEngine.Object.FindFirstObjectByType(type);
+    }
+    [TestCase(360), TestCase(320)] public void MatchHudDpAnchorsKeepContextInSixthCell(int h)
+    {
+        var host = Type.GetType("JustSmash.CourtPrototype, Assembly-CSharp", true);
+        var cells = (Rect[])host.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(640, h) });
+        Assert.That(cells[0], Is.EqualTo(new Rect(16, h - 128, 112, 112)), "Joystick in safe-content dp");
+        for (int i = 0; i < 6; i++)
+            Assert.That(cells[i + 1], Is.EqualTo(new Rect(488 + (i % 2) * 72, h - 200 + (i / 2) * 64, 64, 56)), "Cell " + i);
+        Assert.That(cells[7], Is.EqualTo(cells[6]), "Servis replaces Lompat; it never covers another live target");
+    }
+    [Test] public void MatchHudPhysicalBoundsMapBackToRawPointerAtBothInsets()
+    {
+        var host = Type.GetType("JustSmash.CourtPrototype, Assembly-CSharp",true);
+        var layout = host.Assembly.GetType("JustSmash.MatchHudLayout",true);
+        var convert = layout.GetMethod("ToInputRect",BindingFlags.Public | BindingFlags.Static);
+        Assert.That(convert,Is.Not.Null,"Visible target must have one screen-pixel to court-input conversion");
+        foreach (int h in new[] { 320,360 }) foreach (float scale in new[] { 1f,1.3f })
+        foreach (float density in new[] { 1.5f,2.75f }) foreach (int left in new[] { 0,32 })
+        {
+            var area = new Rect(left*density,4*density,640*density,h*density);
+            float rawScale = Mathf.Min(area.width/1280f,area.height/720f);
+            float labelWidth = scale == 1 ? 50.8f : 66f; // Measured Inter SemiBold advance at 14/18.2 sp.
+            object model = Activator.CreateInstance(layout,new object[]{new Vector2(640,h),scale,labelWidth});
+            float w = scale == 1 ? 64 : 78;
+            for (int i=0; i<6; i++)
+            {
+                var dp = (Rect)layout.GetMethod("Cell").Invoke(model,new object[]{i});
+                Rect expected = new Rect(624-2*w-8+(i%2)*(w+8),h-200+(i/2)*64,w,56);
+                Assert.That(dp,Is.EqualTo(expected));
+                var px = new Rect(area.x+dp.x*density,area.yMax-dp.yMax*density,dp.width*density,dp.height*density);
+                var actual = (Rect)convert.Invoke(null,new object[]{px,area,rawScale});
+                Assert.That(Vector2.Distance(actual.center,expected.center*density/rawScale),Is.LessThan(.002f));
+                Assert.That(Vector2.Distance(actual.size,expected.size*density/rawScale),Is.LessThan(.002f));
+            }
+        }
+    }
+    [UnityTest] public IEnumerator MatchHudUsesVisibleBoundsAtLargeTextAndCutouts()
+    {
+        if (!Application.isBatchMode) yield return CaptureAt1280x720();
+        yield return Boot(); Click("Main"); Click("Mulai"); Click("Teruskan"); Click("Teruskan"); Call("Serve", false);
+        yield return null;
+        ((Behaviour)court).enabled = false; // Freeze simulation only. The actual overlay Canvas still renders.
+        var hud = ((Component)court).GetComponentInChildren<Canvas>();
+        Assert.That(hud, Is.Not.Null, "Playing must instantiate the player HUD, not just calculate rectangles");
+        var view = hud.GetComponent("MatchHudPresenter"); Assert.That(view, Is.Not.Null);
+        Assert.That(hud.GetComponent("GraphicRaycaster"), Is.Null);
+        var safe = hud.transform.Find("Safe"); var pixels = new Vector2Int(Screen.width, Screen.height);
+        Rect Px(Transform t)
+        {
+            var c = new Vector3[4]; ((RectTransform)t).GetWorldCorners(c);
+            return Rect.MinMaxRect(c[0].x, c[0].y, c[2].x, c[2].y);
+        }
+        Component Label(Transform t) => t.GetComponent("TextMeshProUGUI");
+        object Prop(Component c, string s) => c.GetType().GetProperty(s).GetValue(c);
+        void Near(Rect r, Rect expected, string id)
+        {
+            Assert.That(Vector2.Distance(r.min, expected.min), Is.LessThan(.05f), id + " origin");
+            Assert.That(Vector2.Distance(r.size, expected.size), Is.LessThan(.05f), id + " size");
+        }
+        var match = Get<object>("Match"); var points = (int[])match.GetType().GetField("Points").GetValue(match);
+        string longName = "Aditya Muhammad Pradana Wijaya Nugraha";
+        var rows = new System.Collections.Generic.List<string> { "heightDp,fontScale,notch,safePixels,pxPerDp,columnDp,scoreDp,pauseDp,stickDp" };
+        var names = new[] { "Smash", "Lob", "Drop", "Net", "Lift", "Context" };
+        foreach (int h in new[] { 360, 320 }) foreach (float scale in new[] { 1f, 1.3f }) foreach (bool left in new[] { true, false })
+        {
+            float d = Mathf.Min(pixels.x / 672f, pixels.y / (h + 8f));
+            var area = new Rect(left ? 32 * d : 0, 4 * d, 640 * d, h * d);
+            view.GetType().GetMethod("ApplyViewport", Hidden).Invoke(view, new object[] { area, pixels, d, scale });
+            Rect Dp(Rect r) => new Rect((r.xMin-area.xMin)/d, (area.yMax-r.yMax)/d, r.width/d, r.height/d);
+            Rect CourtToPx(Rect r)
+            {
+                float s = (float)type.GetField("uiScale", Hidden).GetValue(court);
+                return new Rect(Screen.safeArea.xMin+r.x*s, Screen.safeArea.yMax-r.yMax*s, r.width*s, r.height*s);
+            }
+            Near(Dp(Px(safe.Find("Pause"))), new Rect(576,12,48,48), "Pause");
+            Near(Px(safe.Find("Pause")), CourtToPx((Rect)Call("UiActionRect", "Pause")), "Pause hitbox");
+            Near(Dp(Px(safe.Find("Stick"))), new Rect(16,h-128,112,112), "Stick");
+            Near(Px(safe.Find("Stick")), CourtToPx((Rect)type.GetProperty("StickRect", Hidden).GetValue(court)), "Stick hitbox");
+            float w = Dp(Px(safe.Find(names[0]))).width;
+            if (scale == 1) Assert.That(w, Is.EqualTo(64).Within(.02f));
+            else Assert.That(w, Is.GreaterThan(64), "Widen for Inter, never shrink Lompat");
+            for (int i = 0; i < names.Length; i++)
+            {
+                var t = safe.Find(names[i]); var px = Px(t); var r = Dp(px); var label = Label(t.Find("Label"));
+                Assert.That(t.gameObject.activeInHierarchy, Is.True, names[i]);
+                Near(r, new Rect(624-(2*w+8)+i%2*(w+8), h-200+i/2*64, w,56), names[i]);
+                var hit = i == 5 ? (Rect)type.GetProperty("JumpRect", Hidden).GetValue(court)
+                    : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i });
+                Near(CourtToPx(hit), px, names[i] + " hitbox");
+                Assert.That(Prop(label,"text"), Is.EqualTo(i == 5 ? "Lompat" : names[i]));
+                Assert.That((float)Prop(label,"fontSize"), Is.EqualTo(14*scale).Within(.01f));
+                Assert.That(Prop(label,"enableAutoSizing"), Is.False);
+                Assert.That((float)Prop(label,"preferredWidth") + 12, Is.LessThanOrEqualTo(w+.02f));
+                Assert.That(((UnityEngine.Object)Prop(label,"font")).name, Is.EqualTo("Inter-SemiBold SDF"));
+            }
+            var score = safe.Find("Score"); Rect card = Px(score); var row = score.Find("Points0"); Rect cell = Px(row);
+            if (scale == 1) Near(Dp(card), new Rect(12,12,188,84), "Score");
+            foreach (int n in new[] {9,10})
+            {
+                points[0] = n; type.GetMethod("LateUpdate", Hidden).Invoke(court,null); Canvas.ForceUpdateCanvases();
+                Assert.That(Prop(Label(row),"text"), Is.EqualTo(n.ToString())); Near(Px(row),cell,"fixed score cell"); Near(Px(score),card,"card");
+            }
+            // Synthetic long name at the presenter boundary; the real score above came through the court.
+            view.GetType().GetMethod("Score",Hidden).Invoke(view,new object[] { 1,0,0,0,"Kamu",longName,10,0,1f,"" });
+            var nameLabel = Label(score.Find("Name1")); Assert.That(Prop(nameLabel,"text"), Is.EqualTo(longName));
+            Assert.That(Prop(nameLabel,"overflowMode").ToString(), Is.EqualTo("Ellipsis")); Assert.That(Prop(nameLabel,"enableAutoSizing"), Is.False);
+            Assert.That(Px(score.Find("Name1")).xMax, Is.LessThan(Px(score.Find("Points1")).xMin));
+            string inset = left ? "left" : "right";
+            rows.Add(string.Join(",",h,scale,inset,area.ToString("F1").Replace(',', ';'),d,w,Dp(card).height,Dp(Px(safe.Find("Pause"))).height,Dp(Px(safe.Find("Stick"))).width));
+            if (!Application.isBatchMode)
+            {
+                yield return new WaitForEndOfFrame(); var frame = ScreenCapture.CaptureScreenshotAsTexture();
+                try { System.IO.File.WriteAllBytes(EvidenceDirectory + $"/match-{h}-{Mathf.RoundToInt(scale*100)}-{inset}.png",frame.EncodeToPNG()); }
+                finally { UnityEngine.Object.Destroy(frame); }
+            }
+            var opaque = new Rect[11]; int count = (int)Call("GetMatchHudScreenBounds", opaque);
+            foreach (string id in names.Concat(new[] { "Score", "Stamina", "Pause", "Stick" }))
+                Assert.That(opaque.Take(count).Any(r => Vector2.Distance(r.min,Px(safe.Find(id)).min)<.05f && Vector2.Distance(r.size,Px(safe.Find(id)).size)<.05f), Is.True, "camera omitted " + id);
+        }
+        System.IO.File.WriteAllLines(EvidenceDirectory+"/match-hud-bounds.csv",rows);
     }
     [UnityTest, Category("Capture")] public IEnumerator FirstMatchHudAvoidsColdGlyphFrameHitch()
     {
@@ -60,7 +182,7 @@ public class MobileUiTests : PreferenceFixture
     {
         Assert.That(Application.isBatchMode, Is.False); yield return CaptureAt1280x720(); yield return Boot();
         var rows = new System.Collections.Generic.List<string> { "format,end,state,file,width,height,actors,fieldOfView" };
-        var guides = new System.Collections.Generic.List<string> { "file,control,cyanInterior,cyanVisible" };
+        var guides = new System.Collections.Generic.List<string> { "file,control,goldInterior,goldInGaps" };
         int obstructed = 0;
         foreach (bool doubles in new[] { false, true }) foreach (bool swapped in new[] { false, true })
         {
@@ -90,25 +212,30 @@ public class MobileUiTests : PreferenceFixture
                         var pixels = image.GetPixels32();
                         float scale = (float)type.GetField("uiScale", Hidden).GetValue(court);
                         Vector2 origin = (Vector2)type.GetProperty("UiOrigin", Hidden).GetValue(court);
-                        int Cyan(Rect rect)
+                        int Gold(Rect rect)
                         {
                             int count = 0;
                             for (int y = Mathf.CeilToInt(origin.y + rect.yMin * scale); y < origin.y + rect.yMax * scale; y++)
                             for (int x = Mathf.CeilToInt(origin.x + rect.xMin * scale); x < origin.x + rect.xMax * scale; x++)
                             {
                                 Color32 color = pixels[(image.height - 1 - y) * image.width + x];
-                                if (color.r < 80 && color.g > 160 && color.b > 160) count++;
+                                if (Math.Abs(color.r-232) <= 4 && Math.Abs(color.g-200) <= 4 && Math.Abs(color.b-91) <= 4) count++;
                             }
                             return count;
                         }
-                        float width = (float)type.GetProperty("UiWidth", Hidden).GetValue(court), height = (float)type.GetProperty("UiHeight", Hidden).GetValue(court);
-                        int visible = Cyan(new Rect(width - 324, height - 310, 292, 274));
-                        Assert.That(visible, Is.GreaterThan(25), "Held guide disappeared instead of staying behind labels");
-                        for (int i = 0; i < 6; i++)
+                        Rect Cell(int i) => i == 5 ? jump : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i });
+                        Rect cluster = Rect.MinMaxRect(Cell(0).xMin,Cell(0).yMin,jump.xMax,jump.yMax);
+                        var cells = Enumerable.Range(0,6).Select(Cell).ToArray();
+                        int visible = Gold(cluster) - cells.Sum(Gold);
+                        Assert.That(visible, Is.GreaterThan(25), "Held guide must remain visible between occupied cells");
+                        for (int i = 0; i < cells.Length; i++)
                         {
-                            Rect rect = i == 5 ? jump : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i });
-                            int covered = Cyan(new Rect(rect.x + 15, rect.y + 15, rect.width - 30, rect.height - 30));
-                            guides.Add(string.Join(",", file, i, covered, visible)); obstructed += covered;
+                            // Jump itself has a pressed gold face; its dark label must remain rendered on top.
+                            var r = cells[i]; Rect interior = new Rect(r.x+5/scale,r.y+5/scale,r.width-10/scale,r.height-10/scale);
+                            int gold = Gold(interior);
+                            if (i == 5) Assert.That(gold,Is.LessThan(Mathf.FloorToInt(interior.width*scale)*Mathf.FloorToInt(interior.height*scale)-12),"Jump label missing");
+                            else obstructed += gold;
+                            guides.Add(string.Join(",",file,i,gold,visible));
                         }
                     }
                 }
@@ -154,23 +281,23 @@ public class MobileUiTests : PreferenceFixture
                 try
                 {
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + ".png", image.EncodeToPNG());
-                    float scale = (float)type.GetField("uiScale", Hidden).GetValue(court);
-                    Vector2 origin = (Vector2)type.GetProperty("UiOrigin", Hidden).GetValue(court);
-                    var pixels = image.GetPixels32();
-                    Color32 Pixel(float x, float y) => pixels[(image.height - 1 - Mathf.RoundToInt(origin.y + y * scale)) * image.width + Mathf.RoundToInt(origin.x + x * scale)];
-                    Color32 background = Pixel(30, 40), foreground = (Color32)((GUIStyle)type.GetField("smallStyle", Hidden).GetValue(court)).normal.textColor;
-                    bool Same(Color32 a, Color32 b) => Math.Abs(a.r-b.r) <= 1 && Math.Abs(a.g-b.g) <= 1 && Math.Abs(a.b-b.b) <= 1;
-                    int y = Mathf.RoundToInt(origin.y + 40 * scale), x = Mathf.RoundToInt(origin.x + 30 * scale);
-                    while (y < origin.y + 220 * scale && Same(pixels[(image.height - 1 - y) * image.width + x], background)) y++;
-                    float panelHeight = (y - origin.y) / scale - 24;
-                    float Linear(float c) => c <= .04045f ? c / 12.92f : Mathf.Pow((c + .055f) / 1.055f, 2.4f);
-                    float Luminance(Color32 c) => .2126f * Linear(c.r / 255f) + .7152f * Linear(c.g / 255f) + .0722f * Linear(c.b / 255f);
-                    float a = Luminance(background), b = Luminance(foreground), contrast = (Mathf.Max(a,b) + .05f) / (Mathf.Min(a,b) + .05f);
+                    var canvas = ((Component)court).GetComponentInChildren<Canvas>(); var score = (RectTransform)canvas.transform.Find("Safe/Score");
+                    var header = score.Find("Game").GetComponent("TextMeshProUGUI"); var c = new Vector3[4]; score.GetWorldCorners(c);
+                    Color32 background = image.GetPixel(Mathf.RoundToInt(c[0].x+2*canvas.scaleFactor),Mathf.RoundToInt(c[0].y+2*canvas.scaleFactor));
+                    Color32 foreground = (Color)header.GetType().GetProperty("color").GetValue(header);
+                    float panelHeight = (c[2].y-c[0].y)/canvas.scaleFactor;
+                    float Linear(float v) => v <= .04045f ? v/12.92f : Mathf.Pow((v+.055f)/1.055f,2.4f);
+                    float Lum(Color32 v) => .2126f*Linear(v.r/255f)+.7152f*Linear(v.g/255f)+.0722f*Linear(v.b/255f);
+                    float a=Lum(background), b=Lum(foreground), contrast=(Mathf.Max(a,b)+.05f)/(Mathf.Min(a,b)+.05f);
                     rows.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10:R},{11:R},{12}.png", size.x,size.y,doubles ? "doubles" : "singles",swapped ? "far" : "near",state,game,points[0],points[1],games[0],games[1],panelHeight,contrast,key));
-                    if (panelHeight > 133) failures.Add(key + "/panel height " + panelHeight + " exceeds compact 132+1 raster tolerance");
-                    if (contrast < 4.5f) failures.Add(key + "/text contrast " + contrast + " below 4.5");
-                    var header = type.GetProperty("HudScoreHeader", Hidden);
-                    if (header == null || (string)header.GetValue(court) != "GAME " + game + " / " + Get<string>("Difficulty")) failures.Add(key + "/explicit game header missing");
+                    if (Mathf.Abs(panelHeight-84)>.1f) failures.Add(key+"/scorecard dp height "+panelHeight);
+                    if (contrast<4.5f) failures.Add(key+"/header contrast "+contrast);
+                    Assert.That(header.GetType().GetProperty("text").GetValue(header),Is.EqualTo($"Game {game}   ·   {games[0]} : {games[1]}"));
+                    for (int side=0; side<2; side++)
+                    {
+                        var digit=score.Find("Points"+side).GetComponent("TextMeshProUGUI");
+                        Assert.That(digit.GetType().GetProperty("text").GetValue(digit),Is.EqualTo(points[side].ToString()));
+                    }
                 }
                 finally { UnityEngine.Object.Destroy(image); }
             }
@@ -210,18 +337,28 @@ public class MobileUiTests : PreferenceFixture
                 Time.timeScale = 0; yield return null; yield return new WaitForEndOfFrame();
                 string snapshot = (string)Call("CaptureMatch");
                 string key = size.x + "x" + size.y + (doubles ? "-doubles" : "-singles") + (swapped ? "-far-" : "-near-") + state;
-                var style = (GUIStyle)type.GetField("smallStyle", Hidden).GetValue(court); Color foreground = style.normal.textColor;
+                var style = (GUIStyle)type.GetField("smallStyle", Hidden).GetValue(court); Color legacyInk = style.normal.textColor;
+                var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+                Component TextAt(string path) => canvas == null ? null : canvas.transform.Find(path).GetComponent("TextMeshProUGUI");
+                var energyText = TextAt("Safe/Stamina/Label"); var noticeText = TextAt("Safe/Notice/Label");
+                Color ReadInk(Component t) => t == null ? legacyInk : (Color)t.GetType().GetProperty("color").GetValue(t);
+                var energyInk = ReadInk(energyText); var noticeInk = ReadInk(noticeText);
+                void Ink(Color energyColor, Color noticeColor)
+                {
+                    if (canvas == null) style.normal.textColor = energyColor;
+                    else { energyText.GetType().GetProperty("color").SetValue(energyText,energyColor); noticeText.GetType().GetProperty("color").SetValue(noticeText,noticeColor); }
+                }
                 var image = ScreenCapture.CaptureScreenshotAsTexture(); Texture2D background = null, blackMask = null, whiteMask = null;
                 try
                 {
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + ".png", image.EncodeToPNG());
-                    style.normal.textColor = Color.clear; yield return null; yield return new WaitForEndOfFrame();
+                    Ink(Color.clear,Color.clear); yield return null; yield return new WaitForEndOfFrame();
                     background = ScreenCapture.CaptureScreenshotAsTexture();
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + "-background.png", background.EncodeToPNG());
                     // Mask comes from opposite text colors, never from foreground/background contrast.
-                    style.normal.textColor = Color.black; yield return null; yield return new WaitForEndOfFrame();
+                    Ink(Color.black,Color.black); yield return null; yield return new WaitForEndOfFrame();
                     blackMask = ScreenCapture.CaptureScreenshotAsTexture();
-                    style.normal.textColor = Color.white; yield return null; yield return new WaitForEndOfFrame();
+                    Ink(Color.white,Color.white); yield return null; yield return new WaitForEndOfFrame();
                     whiteMask = ScreenCapture.CaptureScreenshotAsTexture();
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + "-mask-black.png", blackMask.EncodeToPNG());
                     System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + "-mask-white.png", whiteMask.EncodeToPNG());
@@ -233,7 +370,12 @@ public class MobileUiTests : PreferenceFixture
                     {
                         if (region == "notice" && state == "rally") continue;
                         Rect rect = region == "energy" ? new Rect(216,158,160,32) : (Rect)type.GetProperty("HudNoticeRect", Hidden).GetValue(court);
-                        int count = 0; float minimum = 100, fg = Luminance(foreground);
+                        if (canvas != null)
+                        {
+                            var c = new Vector3[4]; ((RectTransform)(region == "energy" ? energyText : noticeText).transform).GetWorldCorners(c);
+                            rect = Rect.MinMaxRect((c[0].x-origin.x)/scale,(Screen.height-c[2].y-origin.y)/scale,(c[2].x-origin.x)/scale,(Screen.height-c[0].y-origin.y)/scale);
+                        }
+                        int count = 0; float minimum = 100, fg = Luminance(region == "energy" ? energyInk : noticeInk);
                         for (int y = Mathf.CeilToInt(origin.y + rect.yMin * scale); y < origin.y + rect.yMax * scale; y++)
                         for (int x = Mathf.CeilToInt(origin.x + rect.xMin * scale); x < origin.x + rect.xMax * scale; x++)
                         {
@@ -246,7 +388,7 @@ public class MobileUiTests : PreferenceFixture
                     }
                     Assert.That(Call("CaptureMatch"), Is.EqualTo(snapshot), "HUD rendering must not mutate simulation");
                 }
-                finally { style.normal.textColor = foreground; UnityEngine.Object.Destroy(image); if (background != null) UnityEngine.Object.Destroy(background); if (blackMask != null) UnityEngine.Object.Destroy(blackMask); if (whiteMask != null) UnityEngine.Object.Destroy(whiteMask); Time.timeScale = 1; }
+                finally { Ink(energyInk,noticeInk); UnityEngine.Object.Destroy(image); if (background != null) UnityEngine.Object.Destroy(background); if (blackMask != null) UnityEngine.Object.Destroy(blackMask); if (whiteMask != null) UnityEngine.Object.Destroy(whiteMask); Time.timeScale = 1; }
             }
         }
         System.IO.File.WriteAllLines(EvidenceDirectory + "/hud-contrast.csv", rows);
@@ -402,11 +544,11 @@ public class MobileUiTests : PreferenceFixture
                 Vector2 expected = (Vector2)type.GetProperty("DefaultStickCenter", Hidden).GetValue(court);
                 float error = Vector2.Distance(stick.center, expected); maximum = Mathf.Max(maximum, error);
                 float w = (float)type.GetProperty("UiWidth", Hidden).GetValue(court), h = (float)type.GetProperty("UiHeight", Hidden).GetValue(court);
-                var rects = (Rect[])type.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(w, h) });
+                var trainingRect = type.GetMethod("TrainingControlRect", BindingFlags.Static | BindingFlags.NonPublic);
                 for (int i = 1; i <= 6; i++)
                 {
                     Rect actual = i == 6 ? (Rect)type.GetProperty("JumpRect", Hidden).GetValue(court) : (Rect)type.GetMethod("ShotRect", Hidden).Invoke(court, new object[] { i - 1 });
-                    Assert.That(actual, Is.EqualTo(rects[i]), "Drawn controls and input rectangles differ");
+                    Assert.That(actual, Is.EqualTo((Rect)trainingRect.Invoke(null,new object[] { i,new Vector2(w,h) })), "Training draw and input differ");
                     Assert.That(actual.xMin >= 0 && actual.yMin >= 0 && actual.xMax <= w && actual.yMax <= h, Is.True);
                 }
                 yield return new WaitForEndOfFrame();
@@ -426,7 +568,8 @@ public class MobileUiTests : PreferenceFixture
                 Assert.That(Get<Vector3>("ShuttleVelocity"), Is.EqualTo(velocity)); Assert.That(Get<float>("Energy"), Is.EqualTo(energy));
                 down.Invoke(court, new object[] { 92, expected });
                 move.Invoke(court, new object[] { 92, expected + Vector2.right * 35 });
-                Assert.That(Get<Vector2>("Analog").x, Is.EqualTo(.5f).Within(.001f));
+                float shaped = ((Vector2)type.GetMethod("ShapeJoystickDelta").Invoke(null, new object[] { Vector2.right * 35, .5f })).x;
+                Assert.That(Get<Vector2>("Analog").x, Is.EqualTo(shaped).Within(.001f));
                 cancel.Invoke(court, new object[] { 92 }); Assert.That(Get<Vector2>("Analog"), Is.EqualTo(Vector2.zero));
             }
         }
@@ -474,13 +617,17 @@ public class MobileUiTests : PreferenceFixture
                     try { System.IO.File.WriteAllBytes(EvidenceDirectory + "/" + key + ".png", image.EncodeToPNG()); }
                     finally { UnityEngine.Object.Destroy(image); }
                     float width = (float)type.GetProperty("UiWidth", Hidden).GetValue(court), height = (float)type.GetProperty("UiHeight", Hidden).GetValue(court);
-                    var controls = (Rect[])type.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(width, height) });
+                    var bounds = new Rect[11]; int n = (int)Call("GetMatchHudScreenBounds",bounds);
+                    Assert.That(n, Is.GreaterThanOrEqualTo(10), "Score, stamina, pause, stick and six rally cells");
+                    Rect AsCanvas(Rect r) => new Rect(r.x*width/Screen.width,(Screen.height-r.yMax)*height/Screen.height,
+                        r.width*width/Screen.width,r.height*height/Screen.height);
+                    var controls = bounds.Take(n).Select(AsCanvas).ToArray();
                     void Record(string subject, Vector3[] points, bool body)
                     {
                         var projected = points.Select(camera.WorldToViewportPoint).ToArray();
                         float minX = projected.Min(p => p.x), maxX = projected.Max(p => p.x), minY = projected.Min(p => p.y), maxY = projected.Max(p => p.y);
                         var rect = Rect.MinMaxRect(minX * width, (1 - maxY) * height, maxX * width, (1 - minY) * height);
-                        int overlap = body ? controls.Take(7).Count(r => r.Overlaps(rect)) : 0;
+                        int overlap = body ? controls.Count(r => r.Overlaps(rect)) : 0;
                         rows.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},{5},{6:R},{7:R},{8:R},{9:R},{10},{11}.png", size.x, size.y, doubles ? "doubles" : "singles", swapped ? "far" : "near", state, subject, minX, minY, maxX, maxY, overlap, key));
                         if (projected.Any(p => p.z <= 0) || minX < .02f || maxX > .98f || minY < .02f || maxY > .98f) failures.Add(key + "/" + subject + " outside 2% viewport margin");
                         if (overlap > 0) failures.Add(key + "/" + subject + " intersects control bounds");
@@ -510,7 +657,7 @@ public class MobileUiTests : PreferenceFixture
                             }
                             return true;
                         }
-                        int overlap = controls.Take(7).Count(Intersects);
+                        int overlap = controls.Count(Intersects);
                         rows.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},line-{5},{6:R},{7:R},{8:R},{9:R},{10},{11}.png", size.x, size.y, doubles ? "doubles" : "singles", swapped ? "far" : "near", state, line.name, corners.Min(p => p.x) / width, 1 - corners.Max(p => p.y) / height, corners.Max(p => p.x) / width, 1 - corners.Min(p => p.y) / height, overlap, key));
                         if (overlap > 0) failures.Add(key + "/" + line.name + " intersects control bounds with 3-unit margin");
                     }
@@ -944,7 +1091,9 @@ public class MobileUiTests : PreferenceFixture
                 Assert.That(r.yMin, Is.GreaterThanOrEqualTo(0), state + actions[i]);
                 Assert.That(r.xMax, Is.LessThanOrEqualTo(w), state + actions[i]);
                 Assert.That(r.yMax, Is.LessThanOrEqualTo(h), state + actions[i]);
-                Assert.That(r.height, Is.GreaterThanOrEqualTo(64), state + actions[i]);
+                var activeCanvas = ((Component)court).GetComponentInChildren<Canvas>();
+                float minHeight = activeCanvas == null ? 64 : 48 * activeCanvas.scaleFactor / (float)type.GetField("uiScale", Hidden).GetValue(court);
+                Assert.That(r.height, Is.GreaterThanOrEqualTo(minHeight - .001f), state + actions[i]);
                 for (int j = i + 1; j < rects.Length; j++) Assert.That(r.Overlaps(rects[j]), Is.False, state + ": " + actions[i] + "/" + actions[j]);
             }
             var image = ScreenCapture.CaptureScreenshotAsTexture();
@@ -968,8 +1117,9 @@ public class MobileUiTests : PreferenceFixture
                 for (int i = 0; i < 10 && (Screen.width != resolution.x || Screen.height != resolution.y); i++) yield return null;
                 Assert.That(new Vector2Int(Screen.width, Screen.height), Is.EqualTo(resolution));
                 yield return Boot(); yield return Capture("01-home");
-                Click("Pengaturan"); yield return Capture("02-settings"); Click("Kembali");
+                Click("Pengaturan"); yield return Capture("02-settings");
                 Click("Kredit"); yield return Capture("03-credits"); Click("Kembali");
+                Assert.That(Get<string>("ScreenName"), Is.EqualTo("Settings")); Click("Kembali");
                 Click("Main"); Click("Tunggal"); yield return Capture("04-setup-singles");
                 Click("Ganda"); yield return Capture("05-setup-doubles"); Click("Mulai");
                 yield return Capture("06-warmup"); Click("Teruskan"); yield return Capture("07-ready"); Click("Teruskan");
@@ -1275,38 +1425,604 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(player.forward.z, Is.GreaterThan(.99f), "Training inherits menu pose");
         Assert.That(player.position.z, Is.EqualTo(-4).Within(.01f));
     }
-    [UnityTest] public IEnumerator ApprovedBlueMenuUsesDisplayTypeAndPreviewActionHierarchy()
+    IEnumerator AdvanceSeasonTo(int day)
+    {
+        Click("Lanjutkan simulasi");
+        float limit = Time.realtimeSinceStartup + 5f;
+        int Day() { var slot = Get<object>("ActiveCareer"); return (int)slot.GetType().GetField("day").GetValue(slot); }
+        while (Day() < day && Time.realtimeSinceStartup < limit) yield return null;
+        Assert.That(Day(), Is.EqualTo(day));
+    }
+    [UnityTest] public IEnumerator HomeResumesSavedDoublesAndCareerFromTheirOwnSnapshot()
     {
         yield return Boot();
-        var main = (Rect)Call("UiActionRect", "Main");
-        Assert.That(main, Is.EqualTo(new Rect(46, 428, 354, 100)), "Approved main action must occupy lower-left comic composition");
-        var font = Resources.Load<Font>("Fonts/Anton-Regular");
-        Assert.That(font, Is.Not.Null, "Approved embeddable display font absent");
-        var blue = (Color)type.GetField("panelColor", Hidden).GetValue(court);
-        Assert.That(blue.b, Is.GreaterThan(.8f)); Assert.That(blue.r, Is.LessThan(.15f));
-        Assert.That((string)type.GetMethod("ActionLabel", Hidden).Invoke(court, new object[] { "Main" }), Is.EqualTo("MAIN"));
-        foreach (string action in new[] { "Main", "Latihan", "Pengaturan", "Kredit" })
+        string ButtonText(string path)
         {
-            var rect = (Rect)Call("UiActionRect", action);
-            Assert.That(rect.height, Is.GreaterThanOrEqualTo(64));
-            Assert.That(rect.xMax, Is.LessThanOrEqualTo(432));
-            Assert.That(rect.yMax, Is.LessThanOrEqualTo((float)type.GetProperty("UiHeight", Hidden).GetValue(court) - 24));
+            var label = ((Component)court).GetComponentInChildren<Canvas>().transform.Find("Safe/Panel/" + path + "/Label").GetComponent("TextMeshProUGUI");
+            return (string)label.GetType().GetProperty("text").GetValue(label);
         }
+        foreach (bool career in new[] { false, true })
+        {
+            if (career)
+            {
+                Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabKalender"); Click("Daftar Local Open");
+                yield return AdvanceSeasonTo(1); Click("Konfirmasi Local Open");
+                yield return AdvanceSeasonTo(3); Click("Main laga");
+            }
+            else { Click("Main"); Click("Ganda"); Click("Hard"); Click("Mulai"); }
+            Click("Teruskan"); Click("Teruskan");
+            type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 1 }); Call("NextPoint");
+            var m = Get<object>("Match"); var mt = m.GetType();
+            var points = (int[])((int[])mt.GetField("Points").GetValue(m)).Clone();
+            int server = (int)mt.GetField("Server").GetValue(m); string opponent = Get<string>("OpponentName");
+            string id = (string)type.GetField("careerMatchId", Hidden).GetValue(court);
+            var slot = Get<object>("ActiveCareer"); string slotId = slot == null ? null : (string)slot.GetType().GetField("v2Id", Hidden).GetValue(slot);
+            Click("Pause"); Click(career ? "Simpan & keluar" : "Simpan");
+            yield return Boot();
+            Assert.That(Get<object>("Match"), Is.Null, "Home must not start a match to present Resume");
+            Assert.That(ButtonText("Resume"), Is.EqualTo(career ? "Lanjutkan karier — perempat final" : "Lanjutkan tanding cepat"));
+            Assert.That(ButtonText("Career"), Is.EqualTo(career ? "Lanjutkan karier" : "Mulai karier"));
+            foreach (string key in new[] { "Karier", "Main", "Latihan" }) Assert.That(((Rect)Call("UiActionRect", key)).width, Is.Positive);
+            Click("Lanjut tersimpan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Pause")); Assert.That(Time.timeScale, Is.Zero);
+            m = Get<object>("Match"); Assert.That(mt.GetField("Points").GetValue(m), Is.EqualTo(points));
+            Assert.That(mt.GetField("Server").GetValue(m), Is.EqualTo(server)); Assert.That(Get<bool>("DoublesMode"), Is.EqualTo(!career));
+            Assert.That(Get<string>("OpponentName"), Is.EqualTo(opponent)); Assert.That(type.GetField("careerMatchId", Hidden).GetValue(court), Is.EqualTo(id));
+            if (career) { Assert.That(slotId, Is.Not.Null.And.Not.Empty); Assert.That(slot.GetType().GetField("v2Id", Hidden).GetValue(Get<object>("ActiveCareer")), Is.EqualTo(slotId)); }
+            Click("Lanjut"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+            if (!career) { Click("Pause"); Click("Menu"); Click("Ya"); }
+        }
+    }
+    [UnityTest] public IEnumerator HomeSafeAreaKeepsLabelsAndTargetsAtLargeText()
+    {
+        yield return Boot();
+        var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+        var presenter = canvas.GetComponent("HomePresenter");
+        var pixels = new Vector2Int(Screen.width, Screen.height);
+        var actions = new[] { "Safe/Panel/Career", "Safe/Panel/Exhibition", "Safe/Panel/Training", "Safe/Panel/Resume", "Safe/Settings" };
+        // Exercise the same component that drives the production prefab, with explicit Android density and cutouts.
+        presenter.GetType().GetMethod("Present", Hidden).Invoke(presenter, new object[] { true, "Lanjutkan karier — semifinal" });
+        foreach (int widthDp in new[] { 640, 720, 800 }) foreach (int heightDp in new[] { 320, 360 })
+        foreach (float scale in new[] { 1f, 1.3f }) foreach (bool notchLeft in new[] { false, true })
+        {
+            float density = Mathf.Min(pixels.x / (widthDp + 32f), pixels.y / (heightDp + 8f));
+            var area = new Rect(notchLeft ? 32 * density : 0, 4 * density, widthDp * density, heightDp * density);
+            presenter.GetType().GetMethod("ApplyViewport", Hidden).Invoke(presenter, new object[] { area, pixels, density, scale });
+            var rects = new System.Collections.Generic.List<Rect>();
+            foreach (string action in actions)
+            {
+                var target = (RectTransform)canvas.transform.Find(action); var corners = new Vector3[4]; target.GetWorldCorners(corners);
+                var r = Rect.MinMaxRect((corners[0].x - area.x) / density, (corners[0].y - area.y) / density,
+                    (corners[2].x - area.x) / density, (corners[2].y - area.y) / density);
+                Assert.That(r.xMin, Is.GreaterThanOrEqualTo(-.01f)); Assert.That(r.yMin, Is.GreaterThanOrEqualTo(-.01f));
+                Assert.That(r.xMax, Is.LessThanOrEqualTo(widthDp + .01f)); Assert.That(r.yMax, Is.LessThanOrEqualTo(heightDp + .01f));
+                Assert.That(Mathf.Min(r.width, r.height), Is.GreaterThanOrEqualTo(48 - .01f));
+                foreach (var other in rects)
+                    Assert.That(Mathf.Max(r.xMin - other.xMax, other.xMin - r.xMax, r.yMin - other.yMax, other.yMin - r.yMax), Is.GreaterThanOrEqualTo(8 - .01f), action);
+                rects.Add(r);
+                var label = target.Find("Label").GetComponent("TextMeshProUGUI"); var lt = label.GetType();
+                Assert.That((float)lt.GetProperty("fontSize").GetValue(label), Is.EqualTo((target.name == "Settings" ? 14 : 16) * scale).Within(.01f));
+                Assert.That((float)lt.GetProperty("preferredWidth").GetValue(label), Is.LessThanOrEqualTo(r.width + .01f), action);
+                Assert.That((float)lt.GetProperty("preferredHeight").GetValue(label), Is.LessThanOrEqualTo(r.height + .01f), action);
+            }
+        }
+    }
+    [UnityTest] public IEnumerator HomePrefabHasThreeLabeledDestinationsAndStartsDoubles()
+    {
+        yield return Boot();
+        var root = ((Component)court).GetComponentInChildren<Canvas>().transform;
+        Assert.That(Resources.Load<GameObject>("JustSmash/Home"), Is.Not.Null);
+        Assert.That(root.GetComponent("GraphicRaycaster"), Is.Null, "Court owns pointer sampling; no second raycaster");
+        var panel = root.Find("Safe/Panel");
+        Color Tint(Component c) => (Color)c.GetType().GetProperty("color").GetValue(c);
+        Assert.That(ColorUtility.ToHtmlStringRGB(Tint(panel.GetComponent("Image"))), Is.EqualTo("142536"));
+        Component Text(Transform t) => t.GetComponent("TextMeshProUGUI");
+        string Caption(Transform t) => (string)Text(t).GetType().GetProperty("text").GetValue(Text(t));
+        Font SourceFont(Transform t)
+        {
+            var sdf = Text(t).GetType().GetProperty("font").GetValue(Text(t));
+            return (Font)sdf.GetType().GetProperty("sourceFontFile").GetValue(sdf);
+        }
+        Assert.That(SourceFont(panel.Find("Title")), Is.SameAs(Resources.Load<Font>("Fonts/Anton-Regular")));
+        var keys = new[] { "Karier", "Main", "Latihan", "Pengaturan" };
+        var names = new[] { "Career", "Exhibition", "Training", "Settings" };
+        var labels = new[] { "Mulai karier", "Tanding cepat", "Latihan bebas", "Pengaturan" };
+        for (int i = 0; i < keys.Length; i++)
+        {
+            var button = i == 3 ? root.Find("Safe/Settings") : panel.Find(names[i]);
+            Assert.That(button.GetComponent("Button"), Is.Not.Null);
+            Assert.That(button.gameObject.activeInHierarchy, Is.True);
+            var label = button.Find("Label");
+            Assert.That(Caption(label), Is.EqualTo(labels[i]));
+            Assert.That(SourceFont(label), Is.SameAs(Resources.Load<Font>("Fonts/Inter/Inter-" + (i == 3 ? "Regular" : "SemiBold"))));
+            string fill = i == 0 ? "E8C85B" : "203B50";
+            Assert.That(ColorUtility.ToHtmlStringRGB(Tint(button.GetComponent("Image"))), Is.EqualTo(fill));
+            var corners = new Vector3[4]; ((RectTransform)button).GetWorldCorners(corners);
+            var bounds = Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+            Assert.That(bounds.width / root.GetComponent<Canvas>().scaleFactor, Is.GreaterThanOrEqualTo(48f - .01f));
+            Assert.That(bounds.height / root.GetComponent<Canvas>().scaleFactor, Is.GreaterThanOrEqualTo(48f - .01f));
+            Assert.That(bounds.xMin, Is.GreaterThanOrEqualTo(Screen.safeArea.xMin - .01f));
+            Assert.That(bounds.yMin, Is.GreaterThanOrEqualTo(Screen.safeArea.yMin - .01f));
+            Assert.That(bounds.xMax, Is.LessThanOrEqualTo(Screen.safeArea.xMax + .01f));
+            Assert.That(bounds.yMax, Is.LessThanOrEqualTo(Screen.safeArea.yMax + .01f));
+            Assert.That(((Rect)Call("UiActionRect", keys[i])).width, Is.GreaterThan(0));
+        }
+        Assert.That((Rect)Call("UiActionRect", "Kredit"), Is.EqualTo(Rect.zero));
+        Click("Karier"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSlots"));
+        Click("Kembali"); Click("Latihan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Training"));
+        Click("Pause"); Click("Menu"); Click("Pengaturan"); Click("Kredit");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Credits"));
+        type.GetMethod("HandleBack", Hidden).Invoke(court, null);
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Settings"));
+        Click("Kembali"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
         Click("Main"); Click("Ganda");
+        Assert.That(root.gameObject.activeInHierarchy, Is.False, "No Home canvas over legacy setup");
         Assert.That((Rect)Call("UiActionRect", "Mulai"), Is.EqualTo(new Rect(46, 568, 340, 78)));
         Click("Mulai"); Click("Teruskan"); Click("Teruskan");
+        Assert.That(Get<bool>("DoublesMode"), Is.True);
         Assert.That(Get<string>("FlowStage"), Is.EqualTo("Serving"));
         Assert.That(Get<bool>("Flying"), Is.False);
     }
-    [UnityTest] public IEnumerator ExhibitionOnlyHomeHasNoCareerAndBothFormatsStillRoundTrip()
+    [UnityTest, Category("Career")] public IEnumerator CareerFinalSurvivesReopenAndBackupLockWithoutDoubleRewards()
+    {
+        string root = DataDirectory;
+        string path = System.IO.Path.Combine(root, "careers", "slot-1-v1.json");
+        string exhibition = System.IO.Path.Combine(root, "singles-v1.json");
+        byte[] originalExhibition = System.IO.File.Exists(exhibition) ? System.IO.File.ReadAllBytes(exhibition) : null;
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Open Kota"); Click("Main laga");
+        Assert.That(Get<bool>("DoublesMode"), Is.False);
+        Assert.That(Get<string>("MatchSummary"), Does.StartWith("Official15 | Normal"));
+        type.GetProperty("ReplayMode").SetValue(court, 2);
+        void CloseFixtureMatch(int winner)
+        {
+            var m = Get<object>("Match");
+            var mt = m.GetType();
+            mt.GetField("Games").SetValue(m, winner == 0 ? new[] { 1, 0 } : new[] { 0, 1 });
+            mt.GetField("GamePoints").SetValue(m, winner == 0 ? new[] { 15, 0 } : new[] { 0, 15 });
+            mt.GetField("Points").SetValue(m, winner == 0 ? new[] { 14, 0 } : new[] { 0, 14 });
+            mt.GetField("GameNumber").SetValue(m, 2);
+            type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { winner });
+            Assert.That(((Rect)Call("UiActionRect", "Ke kalender")).width, Is.Zero, "Do not commit before the review window closes");
+            type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+            type.GetMethod("Update", Hidden).Invoke(court, null);
+        }
+        int Stat(string property) { var c = Get<object>("ActiveCareer"); return (int)c.GetType().GetProperty(property).GetValue(c); }
+        CloseFixtureMatch(0);
+        Assert.That(Stat("Points"), Is.Zero);
+        byte[] semifinal = System.IO.File.ReadAllBytes(path);
+        if (Environment.GetEnvironmentVariable("JUSTSMASH_QA_INTERRUPT") == "1")
+        {
+            System.IO.File.WriteAllText(System.IO.Path.Combine(EvidenceDirectory, "ready.txt"), path);
+            yield return new WaitForSecondsRealtime(30);
+            Assert.Fail("Expected the QA runner to terminate before teardown");
+        }
+        yield return Boot(); // Fresh runtime; only the slot carries the bracket.
+        Click("Karier"); Click("Slot 1"); Click("Main laga");
+        type.GetProperty("ReplayMode").SetValue(court, 2);
+        using (var held = new System.IO.FileStream(path + ".bak", System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+        {
+            CloseFixtureMatch(0);
+            Assert.That(((Rect)Call("UiActionRect", "Ulang simpan")).width, Is.GreaterThan(0));
+            Assert.That(System.IO.File.ReadAllBytes(path), Is.EqualTo(semifinal));
+            Assert.That(Stat("Titles"), Is.Zero);
+        }
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Lanjut laga");
+        yield return null;
+        Assert.That(Stat("Titles"), Is.EqualTo(1), "Recover the exact final score without replaying the match");
+        Assert.That(Stat("Points"), Is.EqualTo(160));
+        Assert.That(Stat("Prize"), Is.EqualTo(800));
+        byte[] final = System.IO.File.ReadAllBytes(path);
+        type.GetMethod("RecordCareerResult", Hidden).Invoke(court, null);
+        Assert.That(System.IO.File.ReadAllBytes(path), Is.EqualTo(final));
+        Click("Ke kalender");
+        Assert.That(((Rect)Call("UiActionRect", "Sirkuit Nasional")).width, Is.GreaterThan(0));
+        Click("Arsip"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive")); Click("Kembali");
+        yield return Boot();
+        Click("Karier"); Click("Slot 1");
+        Assert.That(Stat("Titles"), Is.EqualTo(1)); Assert.That(Stat("Prize"), Is.EqualTo(800));
+        Click("Open Kota"); Click("Main laga"); type.GetProperty("ReplayMode").SetValue(court, 2);
+        CloseFixtureMatch(1); Click("Ke kalender");
+        Assert.That(Stat("Titles"), Is.EqualTo(1)); Assert.That(Stat("Points"), Is.EqualTo(200));
+        Assert.That(Stat("Rank"), Is.Zero);
+        Assert.That((int)Get<object>("ActiveCareer").GetType().GetMethod("TierRank").Invoke(Get<object>("ActiveCareer"), new object[] { 0 }), Is.EqualTo(56));
+        Assert.That(((Rect)Call("UiActionRect", "World Circuit")).width, Is.Zero);
+        Click("Latihan atlet"); Click("Tambah stamina");
+        Assert.That((string)type.GetProperty("CareerRankingLabel", Hidden)?.GetValue(court), Does.Contain("Kota #56").And.Contain("Dunia —"));
+        Assert.That((string)type.GetProperty("CareerRequirementLabel", Hidden)?.GetValue(court), Does.Contain("Juara Sirkuit Nasional"));
+        Click("Sirkuit Nasional"); Click("Main laga");
+        Assert.That(Get<int>("StaminaStat"), Is.EqualTo(71));
+        Assert.That(Get<float>("Energy"), Is.EqualTo(101).Within(.001f));
+        Assert.That(System.IO.File.Exists(exhibition) ? System.IO.File.ReadAllBytes(exhibition) : null, Is.EqualTo(originalExhibition));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerReplayRoutesPointersAndLocksGameplay()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Open Kota"); Click("Main laga");
+        foreach (int pointer in new[] { -2, 23 })
+        {
+            var replay = (IList)type.GetField("replay", Hidden).GetValue(court);
+            var frame = type.GetMethod("CaptureFrame", Hidden).Invoke(court, null);
+            for (int i = 0; i < 30; i++) replay.Add(frame);
+            Assert.That(Call("BeginReplay"), Is.True);
+            Assert.That(type.GetProperty("GameplayInputEnabled", Hidden).GetValue(court), Is.False, "Replay must block gameplay while routing UI pointers");
+            var skip = (Rect)Call("UiActionRect", "Lewati");
+            Assert.That(skip.width, Is.GreaterThanOrEqualTo(48));
+            type.GetMethod("PointerDown", Hidden).Invoke(court, new object[] { pointer, skip.center });
+            Assert.That(type.GetField("menuAction", Hidden).GetValue(court), Is.EqualTo("Lewati"));
+            type.GetMethod("PointerUp", Hidden).Invoke(court, new object[] { pointer });
+            Assert.That(((Rect)Call("UiActionRect", "Lewati")).width, Is.Zero);
+        }
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerFeedCannotDiscardActiveMatch()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Open Kota"); Click("Main laga");
+        var match = Get<object>("Match");
+        Call("Feed", "Lob"); // Same command as the F hotkey.
+        Assert.That(Get<object>("Match"), Is.SameAs(match));
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerReviewResolvesBeforeReturningToCalendar()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Open Kota"); Click("Main laga");
+        type.GetProperty("ReplayMode").SetValue(court, 2);
+        var match = Get<object>("Match");
+        var rules = match.GetType();
+        rules.GetField("Games").SetValue(match, new[] { 1, 0 });
+        rules.GetField("GameNumber").SetValue(match, 2);
+        rules.GetField("GamePoints").SetValue(match, new[] { 15, 0 });
+        rules.GetField("Points").SetValue(match, new[] { 14, 0 });
+        type.GetField("beforePoint", Hidden).SetValue(court, JsonUtility.ToJson(match));
+        type.GetField("lastLanding", Hidden).SetValue(court, new Vector3(0, 0, 3));
+        type.GetField("announcedIn", Hidden).SetValue(court, true);
+        type.GetField("reviewAvailable", Hidden).SetValue(court, true);
+        type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 0 });
+        Click("Pause");
+        Assert.That(((Rect)Call("UiActionRect", "Ke kalender")).width, Is.Zero);
+        Click("Selesaikan challenge");
+        Click("Challenge");
+        yield return null;
+        byte[] saved = System.IO.File.ReadAllBytes(CareerSlotPath);
+        var career = LoadCareer();
+        Assert.That((IList)career.GetType().GetField("history").GetValue(career), Has.Count.EqualTo(1));
+        Click("Ke kalender");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath), Is.EqualTo(saved));
+    }
+    Type CareerStorage => type.Assembly.GetType("JustSmash.CareerStore");
+    object LoadCareer() => CareerStorage.GetMethod("Load").Invoke(null, new object[] { 1 });
+    void SaveCareer(object slot) => CareerStorage.GetMethod("Save").Invoke(null, new[] { slot });
+    string CareerSlotPath => System.IO.Path.Combine(DataDirectory, "careers", "slot-1-v1.json");
+
+    [UnityTest, Category("Career")] public IEnumerator CareerCorruptSnapshotFallsBackAndPreservesBackup()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Open Kota"); Click("Main laga");
+        Click("Pause"); Click("Simpan"); Click("Ke kalender");
+        byte[] backup = System.IO.File.ReadAllBytes(CareerSlotPath + ".bak");
+        var broken = LoadCareer();
+        broken.GetType().GetField("matchSnapshot").SetValue(broken, "{}");
+        System.IO.File.WriteAllText(CareerSlotPath, JsonUtility.ToJson(broken));
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Lanjut laga");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+        Click("Pause"); Click("Simpan");
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath + ".bak"), Is.EqualTo(backup));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerStaleWriterCannotRollBackNewProgress()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        var stale = LoadCareer();
+        Click("Latihan atlet");
+        byte[] current = System.IO.File.ReadAllBytes(CareerSlotPath);
+        var error = Assert.Throws<TargetInvocationException>(() => SaveCareer(stale));
+        Assert.That(error.InnerException, Is.TypeOf<InvalidOperationException>());
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath), Is.EqualTo(current));
+        Assert.That(LoadCareer().GetType().GetField("day").GetValue(LoadCareer()), Is.EqualTo(1));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerFallbackDoesNotReuseCorruptPrimaryRevision()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        Click("Latihan atlet");
+        Click("Latihan atlet");
+        var staleFromPrimary = LoadCareer();
+        staleFromPrimary.GetType().GetField("matchSnapshot").SetValue(staleFromPrimary, "{}");
+        System.IO.File.WriteAllText(CareerSlotPath, JsonUtility.ToJson(staleFromPrimary));
+        staleFromPrimary.GetType().GetField("matchSnapshot").SetValue(staleFromPrimary, null);
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Open Kota");
+        byte[] recovered = System.IO.File.ReadAllBytes(CareerSlotPath);
+        var error = Assert.Throws<TargetInvocationException>(() => SaveCareer(staleFromPrimary));
+        Assert.That(error.InnerException, Is.TypeOf<InvalidOperationException>());
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath), Is.EqualTo(recovered));
+        Assert.That(LoadCareer().GetType().GetField("tier").GetValue(LoadCareer()), Is.EqualTo(0));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerCorruptPendingDoesNotBlockSlotLoadOrSave()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Open Kota"); Click("Main laga");
+        Click("Pause"); Click("Simpan"); Click("Ke kalender");
+        System.IO.File.WriteAllText(CareerSlotPath + ".pending", "{corrupt");
+        yield return Boot();
+        Click("Karier");
+        Assert.That((string)type.GetMethod("CareerLabel", Hidden).Invoke(court, new object[] { "Slot 1" }), Does.Not.Contain("Gagal dibaca"));
+        Click("Slot 1"); Click("Lanjut laga");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+        type.GetProperty("ReplayMode").SetValue(court, 2);
+        var m = Get<object>("Match");
+        var mt = m.GetType();
+        mt.GetField("Games").SetValue(m, new[] { 1, 0 });
+        mt.GetField("GamePoints").SetValue(m, new[] { 15, 0 });
+        mt.GetField("Points").SetValue(m, new[] { 14, 0 });
+        mt.GetField("GameNumber").SetValue(m, 2);
+        type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 0 });
+        type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+        type.GetMethod("Update", Hidden).Invoke(court, null);
+        Click("Ke kalender");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+        Assert.That((IList)LoadCareer().GetType().GetField("history").GetValue(LoadCareer()), Has.Count.EqualTo(1));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerV2ReloadsStagedFinalBeforeCommit()
+    {
+        yield return Boot();
+        var store = type.Assembly.GetType("JustSmash.CareerStore");
+        string id = (string)store.GetMethod("CreateV2").Invoke(null, new object[] { 0, 0 });
+        object Load() => store.GetMethod("LoadV2").Invoke(null, new object[] { id });
+        void Save(object value) => store.GetMethod("SaveV2").Invoke(null, new[] { id, value });
+        var slot = Load(); var model = slot.GetType();
+        model.GetMethod("Register").Invoke(slot, new object[] { 0 });
+        Save(slot);
+        Call("StartMatch");
+        type.GetProperty("ReplayMode").SetValue(court, 2);
+        var match = Get<object>("Match");
+        var mt = match.GetType();
+        mt.GetField("Games").SetValue(match, new[] { 1, 0 });
+        mt.GetField("GamePoints").SetValue(match, new[] { 15, 0 });
+        mt.GetField("Points").SetValue(match, new[] { 14, 0 });
+        mt.GetField("GameNumber").SetValue(match, 2);
+        type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 0 });
+        type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+        var stage = store.GetMethod("StageResult", BindingFlags.Static | BindingFlags.NonPublic);
+        string snapshot = (string)Call("CaptureMatch");
+        string result = (string)stage.Invoke(null, new[] { slot, snapshot });
+        var restored = Load();
+        Assert.That(model.GetField("matchSnapshot").GetValue(restored), Is.EqualTo(snapshot));
+        Assert.That((IList)model.GetField("history").GetValue(restored), Is.Empty);
+        var receipt = model.GetProperty("PendingMatchId").GetValue(restored);
+        model.GetMethod("CompleteMatch").Invoke(restored, new[] { receipt, result });
+        Save(restored);
+        restored = Load();
+        Assert.That(string.IsNullOrEmpty((string)model.GetField("matchSnapshot").GetValue(restored)), Is.True);
+        Assert.That((IList)model.GetField("history").GetValue(restored), Has.Count.EqualTo(1));
+    }
+
+    [UnityTest, Category("Career")] public IEnumerator CareerBackgroundRetriesFinalSaveAndDistinguishesPendingVsCommitFailure()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+
+        void FinishFixtureMatch()
+        {
+            type.GetProperty("ReplayMode").SetValue(court, 2);
+            var m = Get<object>("Match"); var mt = m.GetType();
+            mt.GetField("Games").SetValue(m, new[] { 1, 0 });
+            mt.GetField("GamePoints").SetValue(m, new[] { 15, 0 });
+            mt.GetField("Points").SetValue(m, new[] { 14, 0 });
+            mt.GetField("GameNumber").SetValue(m, 2);
+            type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 0 });
+            type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+            type.GetMethod("Update", Hidden).Invoke(court, null);
+        }
+
+        // Stage 1 failure: lock .pending before ShowMatchResult commits.
+        Click("Open Kota"); Click("Main laga");
+        string pendingPath = CareerSlotPath + ".pending";
+        using (var heldPending = new System.IO.FileStream(pendingPath, System.IO.FileMode.OpenOrCreate, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+        {
+            FinishFixtureMatch();
+            Assert.That(type.GetProperty("CareerSaveStatus", Hidden).GetValue(court).ToString(), Is.EqualTo("PendingFailed"));
+            Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Does.Contain("gagal menulis .pending"));
+            type.GetMethod("OnApplicationPause", Hidden).Invoke(court, new object[] { true });
+            Assert.That(Get<string>("ScreenName"), Is.EqualTo("Pause"));
+            Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Does.Contain("Hasil belum tersimpan"));
+            Assert.That(((Rect)Call("UiActionRect", "Ulang simpan")).width, Is.GreaterThan(0));
+            type.GetMethod("OnApplicationPause", Hidden).Invoke(court, new object[] { false });
+        }
+        // Retry from the pause menu after the failed background save.
+        System.IO.File.Delete(pendingPath);
+        Click("Ulang simpan");
+        Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Does.Not.Contain("Hasil belum tersimpan"));
+        Assert.That(type.GetProperty("CareerSaveStatus", Hidden).GetValue(court).ToString(), Is.EqualTo("Saved"));
+        Assert.That((IList)LoadCareer().GetType().GetField("history").GetValue(LoadCareer()), Has.Count.EqualTo(1));
+        Click("Lanjut"); Click("Ke kalender");
+
+        // Stage 2 failure: .pending writes, .bak lock fails slot commit; reopen recovers .pending once.
+        Click("Main laga");
+        using (var heldBak = new System.IO.FileStream(CareerSlotPath + ".bak", System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+        {
+            FinishFixtureMatch();
+            Assert.That(System.IO.File.Exists(pendingPath), Is.True);
+            Assert.That(type.GetProperty("CareerSaveStatus", Hidden).GetValue(court).ToString(), Is.EqualTo("CommitFailed"));
+            Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Does.Contain("gagal menerapkan ke slot"));
+            type.GetMethod("OnApplicationPause", Hidden).Invoke(court, new object[] { true });
+            Assert.That(Get<string>("ScreenName"), Is.EqualTo("Pause"));
+            Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Does.Contain("Hasil belum tersimpan"));
+        }
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Lanjut laga");
+        yield return null;
+        var recovered = LoadCareer();
+        Assert.That((IList)recovered.GetType().GetField("history").GetValue(recovered), Has.Count.EqualTo(2));
+        Assert.That((int)recovered.GetType().GetProperty("Titles").GetValue(recovered), Is.EqualTo(1));
+        Assert.That((int)recovered.GetType().GetProperty("Points").GetValue(recovered), Is.EqualTo(160));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerOversizedPrimaryRecoversFromBackupWhileLockedPrimaryShowsAccessError()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        Click("Latihan atlet"); // Writes primary (day 1) and backup (day 0).
+        byte[] validBackup = System.IO.File.ReadAllBytes(CareerSlotPath + ".bak");
+        using (var oversized = new System.IO.FileStream(CareerSlotPath, System.IO.FileMode.Create, System.IO.FileAccess.Write))
+        {
+            oversized.SetLength(16000100);
+        }
+        yield return Boot();
+        Click("Karier");
+        Assert.That((string)type.GetMethod("CareerLabel", Hidden).Invoke(court, new object[] { "Slot 1" }), Does.Not.Contain("Gagal dibaca"));
+        Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Is.Empty);
+        Click("Slot 1");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+        Assert.That((int)Get<object>("ActiveCareer").GetType().GetField("day").GetValue(Get<object>("ActiveCareer")), Is.Zero);
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath + ".bak"), Is.EqualTo(validBackup));
+        Click("Latihan atlet"); // Rewrites valid primary after recovery (quarantining oversized file).
+
+        // Temporarily locked primary file must report access error instead of skipping to backup.
+        using (var locked = new System.IO.FileStream(CareerSlotPath, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+        {
+            Click("Kembali");
+            Assert.That((string)type.GetMethod("CareerLabel", Hidden).Invoke(court, new object[] { "Slot 1" }), Does.Contain("Gagal dibaca"));
+            Assert.That((string)type.GetProperty("MenuNotice", Hidden).GetValue(court), Does.Contain("penyimpanan tidak dapat diakses"));
+        }
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerNineLocalTitlesAdvanceLocalRankWithoutWorldRankUntilWorldCircuit()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        var c = Get<object>("ActiveCareer");
+        var ct = c.GetType();
+        var tierPoints = ct.GetMethod("TierPoints");
+        var tierRank = ct.GetMethod("TierRank");
+        var register = ct.GetMethod("Register");
+        var complete = ct.GetMethod("CompleteMatch");
+        var matchType = type.Assembly.GetType("JustSmash.SinglesMatch");
+        string WinResult()
+        {
+            var m = Activator.CreateInstance(matchType);
+            for (int i = 0; i < 30; i++) matchType.GetMethod("AwardPoint").Invoke(m, new object[] { 0 });
+            return JsonUtility.ToJson(new MatchResultFixture
+            {
+                winner = 0,
+                games = (int[])matchType.GetField("Games").GetValue(m),
+                finalGamePoints = (int[])matchType.GetField("Points").GetValue(m),
+                gamePoints = (int[])matchType.GetField("GamePoints").GetValue(m)
+            });
+        }
+        string winJson = WinResult();
+        for (int title = 0; title < 9; title++)
+        {
+            register.Invoke(c, new object[] { 0 });
+            complete.Invoke(c, new object[] { (string)ct.GetProperty("PendingMatchId").GetValue(c), winJson });
+            complete.Invoke(c, new object[] { (string)ct.GetProperty("PendingMatchId").GetValue(c), winJson });
+        }
+        SaveCareer(c);
+        yield return Boot();
+        Click("Karier"); Click("Slot 1");
+        c = Get<object>("ActiveCareer");
+        Assert.That((int)ct.GetProperty("Titles").GetValue(c), Is.EqualTo(9));
+        Assert.That((int)ct.GetProperty("Points").GetValue(c), Is.EqualTo(1440));
+        Assert.That((int)ct.GetProperty("Prize").GetValue(c), Is.EqualTo(7200));
+        Assert.That((int)tierPoints.Invoke(c, new object[] { 0 }), Is.EqualTo(1440));
+        Assert.That((int)tierRank.Invoke(c, new object[] { 0 }), Is.EqualTo(1));
+        Assert.That((int)ct.GetProperty("WorldPoints").GetValue(c), Is.Zero);
+        Assert.That((int)ct.GetProperty("Rank").GetValue(c), Is.Zero, "Nine Open Kota titles must never grant world ranking");
+        string label = (string)type.GetProperty("CareerRankingLabel", Hidden).GetValue(court);
+        Assert.That(label, Does.Contain("Kota #1").And.Contain("Dunia —"));
+        Assert.That(label, Does.Not.Contain("No. 1 dunia"));
+        Assert.That((string)type.GetProperty("CareerRequirementLabel", Hidden).GetValue(court), Does.Contain("Juara Sirkuit Nasional"));
+        Assert.That(((Rect)Call("UiActionRect", "World Circuit")).width, Is.Zero);
+
+        // Win 1 Sirkuit Nasional -> unlocks World Circuit, national rank advances, world rank still 0.
+        register.Invoke(c, new object[] { 1 });
+        complete.Invoke(c, new object[] { (string)ct.GetProperty("PendingMatchId").GetValue(c), winJson });
+        complete.Invoke(c, new object[] { (string)ct.GetProperty("PendingMatchId").GetValue(c), winJson });
+        SaveCareer(c);
+        yield return Boot();
+        Click("Karier"); Click("Slot 1");
+        c = Get<object>("ActiveCareer");
+        Assert.That((int)tierRank.Invoke(c, new object[] { 1 }), Is.EqualTo(58));
+        Assert.That((int)ct.GetProperty("Rank").GetValue(c), Is.Zero);
+        Assert.That(((Rect)Call("UiActionRect", "World Circuit")).width, Is.GreaterThan(0));
+        Assert.That((string)type.GetProperty("CareerRequirementLabel", Hidden).GetValue(court), Does.Contain("World Circuit terbuka"));
+
+        // Enter and win World Circuit -> world ranking appears and climbs to No. 1 dunia after 9 World Circuit titles.
+        for (int title = 0; title < 9; title++)
+        {
+            register.Invoke(c, new object[] { 2 });
+            complete.Invoke(c, new object[] { (string)ct.GetProperty("PendingMatchId").GetValue(c), winJson });
+            complete.Invoke(c, new object[] { (string)ct.GetProperty("PendingMatchId").GetValue(c), winJson });
+            if (title == 0) Assert.That((int)ct.GetProperty("Rank").GetValue(c), Is.EqualTo(58));
+        }
+        Assert.That((int)ct.GetProperty("WorldPoints").GetValue(c), Is.EqualTo(5760));
+        Assert.That((int)ct.GetProperty("Rank").GetValue(c), Is.EqualTo(1));
+        Assert.That((string)type.GetProperty("CareerRankingLabel", Hidden).GetValue(court), Does.Contain("Dunia #1").And.Contain("No. 1 dunia"));
+    }
+    [Serializable] class MatchResultFixture { public int version = 2, winner; public string rules = "Official15"; public int[] games, finalGamePoints, gamePoints; }
+    [UnityTest, Category("Career")] public IEnumerator CareerOutfitsSurviveTwoSlotsWithoutTintingOpponentsOrExhibition()
+    {
+        Color Jersey(string actor, bool patterned)
+        {
+            var skin = GameObject.Find(actor).GetComponentsInChildren<SkinnedMeshRenderer>().Single(r => r.name.Contains("tshirt"));
+            var block = new MaterialPropertyBlock(); skin.GetPropertyBlock(block);
+            if (patterned)
+            {
+                Assert.That(block.GetFloat("_Flat"), Is.Zero);
+                Assert.That(block.GetTexture("_MainTex"), Is.Not.Null);
+            }
+            return block.GetColor("_Color");
+        }
+        yield return Boot();
+        var blue = Jersey("Player", false); var orange = Jersey("Opponent", false);
+        Click("Karier"); Click("Slot 1"); Click("Ubah Penampilan");
+        Click("Model kaus"); Click("Warna kaus");
+        var first = Jersey("Player", true);
+        var player = GameObject.Find("Player").transform;
+        var front = player.rotation;
+        Click("Putar"); Assert.That(Quaternion.Angle(front, player.rotation), Is.EqualTo(180).Within(.1f));
+        Click("Simpan penampilan"); Click("Buat Atlet"); Click("Kembali");
+        Click("Slot 2"); Click("Ubah Penampilan"); Click("Warna kaus"); Click("Warna kaus");
+        var second = Jersey("Player", false);
+        Assert.That(second, Is.Not.EqualTo(first));
+        Click("Simpan penampilan"); Click("Buat Atlet");
+        yield return Boot();
+        Click("Karier"); Click("Slot 2"); Click("Ubah Penampilan");
+        Assert.That(Jersey("Player", false), Is.EqualTo(second));
+        Click("Kembali"); Click("Kembali"); Click("Slot 1"); Click("Ubah Penampilan");
+        Assert.That(Jersey("Player", true), Is.EqualTo(first));
+        Click("Kembali"); Click("Open Kota"); Click("Main laga");
+        Assert.That(Jersey("Player", true), Is.EqualTo(first));
+        Assert.That(Jersey("Opponent", false), Is.EqualTo(orange));
+        Click("Teruskan"); Click("Teruskan"); Call("Serve", true);
+        yield return new WaitForSeconds(.2f);
+        var match = Get<object>("Match"); var mt = match.GetType();
+        mt.GetField("Games").SetValue(match, new[] { 0, 1 });
+        mt.GetField("GamePoints").SetValue(match, new[] { 0, 15 });
+        mt.GetField("Points").SetValue(match, new[] { 0, 14 });
+        mt.GetField("GameNumber").SetValue(match, 2);
+        type.GetField("flying", Hidden).SetValue(court, false);
+        type.GetMethod("ScorePoint", Hidden).Invoke(court, new object[] { 1 });
+        type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+        Assert.That(((Rect)Call("UiActionRect", "Lewati")).width, Is.GreaterThan(0));
+        Assert.That(Jersey("Player", true), Is.EqualTo(first));
+        Click("Lewati"); yield return null;
+        Assert.That(Jersey("Player", true), Is.EqualTo(first));
+        Assert.That(Camera.main.WorldToViewportPoint(GameObject.Find("Player").transform.position + Vector3.up).x, Is.InRange(.5f, .95f), "Career result must frame the custom athlete even after a loss");
+        Click("Ke kalender"); Click("Kembali"); Click("Kembali");
+        Click("Main"); Click("Tunggal"); Click("Mulai");
+        Assert.That(Jersey("Player", false), Is.EqualTo(blue));
+        Assert.That(Jersey("Opponent", false), Is.EqualTo(orange));
+    }
+    [UnityTest, Category("Career")] public IEnumerator CareerAndBothExhibitionFormatsOpenFromHome()
     {
         foreach (bool doubles in new[] { false, true })
         {
             yield return Boot();
-            Assert.That((Rect)Call("UiActionRect", "Career"), Is.EqualTo(Rect.zero), "Career action must be removed from Home");
-            Assert.That(type.GetProperty("ActiveCareer"), Is.Null);
-            foreach (string name in new[] { "JustSmash.Career", "JustSmash.CareerStore" })
-                Assert.That(AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetType(name) != null), Is.False, name + " must not ship");
+            Click("Karier");
+            Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSlots"));
+            Click("Kembali");
             Click("Main"); Click(doubles ? "Ganda" : "Tunggal"); Click("Mulai");
             Assert.That(Get<bool>("DoublesMode"), Is.EqualTo(doubles));
             Assert.That(Get<string>("EventName"), Is.EqualTo("JUST SMASH OPEN"));
@@ -1324,7 +2040,7 @@ public class MobileUiTests : PreferenceFixture
             Click("Main lagi"); Assert.That(Get<bool>("DoublesMode"), Is.EqualTo(doubles));
             Click("Pause"); Click("Menu"); Click("Ya");
             Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
-            Assert.That((Rect)Call("UiActionRect", "Career"), Is.EqualTo(Rect.zero));
+            Assert.That(((Rect)Call("UiActionRect", "Karier")).width, Is.GreaterThan(0));
             if (!Application.isBatchMode)
             {
                 yield return null; yield return new WaitForEndOfFrame();
@@ -1341,8 +2057,7 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(layout, Is.Not.Null, "Control layout still tied to 720px height");
         foreach (Vector2 size in new[] { new Vector2(1280, 720), new Vector2(2340 - 160, 1080 - 24), new Vector2(2400 - 160, 1080 - 24), new Vector2(960, 720) })
         {
-            float scale = (float)type.GetMethod("CanvasScale").Invoke(null, new object[] { size });
-            Vector2 canvas = size / scale;
+            Vector2 canvas = size / 2f; // Landscape fixture, 2 px/dp; runtime test checks measured DPI and cutouts.
             var rects = (Rect[])layout.Invoke(null, new object[] { canvas });
             Assert.That(rects.Length, Is.EqualTo(8), "Joystick, five shots, jump, serve");
             foreach (Rect rect in rects)
@@ -1352,8 +2067,8 @@ public class MobileUiTests : PreferenceFixture
                 Assert.That(rect.xMax, Is.LessThanOrEqualTo(canvas.x)); Assert.That(rect.yMax, Is.LessThanOrEqualTo(canvas.y));
             }
             for (int i = 0; i < 7; i++) for (int j = i + 1; j < 7; j++) Assert.That(rects[i].Overlaps(rects[j]), Is.False, i + "/" + j);
-            Assert.That(rects[0].center.y, Is.EqualTo(canvas.y - 132));
-            Assert.That(rects[6].y, Is.EqualTo(canvas.y - 116));
+            Assert.That(rects[0].yMax, Is.EqualTo(canvas.y - 16));
+            Assert.That(rects[6].yMax, Is.EqualTo(canvas.y - 16));
         }
     }
     [UnityTest] public IEnumerator LineReviewStaysInRightHudLaneAndUsesRealPointerAction()
@@ -1396,12 +2111,11 @@ public class MobileUiTests : PreferenceFixture
     }
     [UnityTest] public IEnumerator JumpLabelFitsSingleLineWithPadding()
     {
-        yield return Boot();
-        var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        var style = new GUIStyle { font = font, fontSize = 26, fontStyle = FontStyle.Bold };
-        float width = style.CalcSize(new GUIContent("Lompat")).x;
-        var rects = (Rect[])type.GetMethod("GameplayRects").Invoke(null, new object[] { new Vector2(1280, 720) });
-        Assert.That(rects[6].width, Is.GreaterThanOrEqualTo(width + 16), "Lompat must fit one line with 8-unit side padding");
+        yield return Boot(); Call("StartMatch"); Call("AdvanceFlow"); Call("Serve",false); yield return null;
+        var canvas = ((Component)court).GetComponentInChildren<Canvas>();
+        var cell = (RectTransform)canvas.transform.Find("Safe/Context"); var label = cell.Find("Label").GetComponent("TextMeshProUGUI");
+        Assert.That(label.GetType().GetProperty("text").GetValue(label),Is.EqualTo("Lompat"));
+        Assert.That(cell.rect.width, Is.GreaterThanOrEqualTo((float)label.GetType().GetProperty("preferredWidth").GetValue(label)+12-.01f));
     }
     [UnityTest] public IEnumerator MatchIdentityFollowsSetupArenaHudAndResult()
     {
@@ -1465,11 +2179,19 @@ public class MobileUiTests : PreferenceFixture
         var match = Get<object>("Match"); match.GetType().GetField("EndsSwapped").SetValue(match, true);
         Call("NextPoint"); yield return null;
         var camera = Camera.main.transform;
-        foreach (string name in new[] { "HallBackWall", "VenueName", "VenueStripe", "ArenaScoreboard" })
+        foreach (string name in new[] { "HallBackWall", "VenueName", "VenueStripe" })
         {
             var bounds = GameObject.Find(name).GetComponent<Renderer>().bounds;
             Assert.That(bounds.min.z, Is.GreaterThan(camera.position.z + .3f), name + " blocks court after change ends");
         }
+        var board = GameObject.Find("ArenaScoreboard").GetComponent<Renderer>();
+        var face = GameObject.Find("ArenaScoreText").transform;
+        var center = board.bounds.center;
+        Assert.That(face.IsChildOf(board.transform) && board.enabled, Is.True);
+        Assert.That(center.z * Mathf.Sign(camera.position.z), Is.LessThan(-6.7f), "Scoreboard belongs beyond far baseline");
+        Assert.That(Camera.main.WorldToViewportPoint(center).z, Is.GreaterThan(Camera.main.nearClipPlane));
+        Assert.That(Vector3.Dot(-face.forward, (camera.position - face.position).normalized), Is.GreaterThan(.8f), "Lettering must face camera");
+        Assert.That(Vector3.Dot(face.position - center, camera.position - center), Is.GreaterThan(0), "Text behind board");
         Click("Pause"); Click("Menu"); Click("Ya");
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
         Assert.That(Vector3.Distance(Camera.main.transform.position, homePosition), Is.LessThan(.01f), "Home keeps swapped-end camera");
@@ -1645,16 +2367,19 @@ public class MobileUiTests : PreferenceFixture
         foreach (Vector2 size in new[] { new Vector2(1280, 720), new Vector2(960, 720), new Vector2(2180, 1056) })
         {
             var rects = (Rect[])layout.Invoke(null, new object[] { size });
-            Assert.That(rects.Length, Is.EqualTo(3));
+            Assert.That(rects.Length, Is.EqualTo(4));
             foreach (var rect in rects) { Assert.That(rect.height, Is.GreaterThanOrEqualTo(48)); Assert.That(rect.xMax, Is.LessThanOrEqualTo(size.x - 24)); Assert.That(rect.yMax, Is.LessThanOrEqualTo(size.y - 24)); }
         }
         foreach (string action in new[] { "Bantuan", "Joystick", "ReplayMode", "TrailColor", "ShadowColor", "FrameRate" }) Click(action);
         type.GetProperty("Volume").SetValue(court, .25f);
+        Call("ConfigureJoystickSensitivity", .85f);
         Assert.That(Get<float>("Volume"), Is.EqualTo(.25f));
+        Assert.That(Get<float>("JoystickSensitivity"), Is.EqualTo(.85f).Within(.001f));
         Click("Kembali"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
         yield return Boot();
         Assert.That((bool)type.GetField("assisted", Hidden).GetValue(court), Is.True);
         Assert.That(Get<string>("JoystickMode"), Is.EqualTo("Floating"));
+        Assert.That(Get<float>("JoystickSensitivity"), Is.EqualTo(.85f).Within(.001f));
         Assert.That(Get<int>("ReplayMode"), Is.EqualTo(2));
         Assert.That(Application.targetFrameRate, Is.EqualTo(60));
     }
@@ -1699,5 +2424,398 @@ public class MobileUiTests : PreferenceFixture
         Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
         Assert.That(Get<bool>("Flying"), Is.False, "Resume must not serve or release a stale shot");
         LogAssert.NoUnexpectedReceived();
+    }
+    [UnityTest] public IEnumerator CameraPresetsControlsPreviewResetAndPersistence()
+    {
+        yield return Boot();
+        Click("Pengaturan");
+        Click("TabKamera");
+        Assert.That(Get<string>("CameraPreset"), Is.EqualTo("Standar"));
+        Vector3 standardPos = Camera.main.transform.position;
+        float standardFov = Camera.main.fieldOfView;
+
+        Click("PresetTinggi");
+        Assert.That(Get<string>("CameraPreset"), Is.EqualTo("Tinggi"));
+        Assert.That(Camera.main.transform.position.y, Is.GreaterThan(standardPos.y + .7f));
+
+        Click("PresetDekat");
+        Assert.That(Get<string>("CameraPreset"), Is.EqualTo("Dekat"));
+        Assert.That(Camera.main.transform.position.z, Is.GreaterThan(standardPos.z + 1.2f));
+        Assert.That(Camera.main.fieldOfView, Is.LessThan(standardFov - 1f));
+
+        Click("Preview kamera");
+        Assert.That((bool)type.GetField("cameraPreviewMode", Hidden).GetValue(court), Is.True);
+        Click("Tutup preview");
+        Assert.That((bool)type.GetField("cameraPreviewMode", Hidden).GetValue(court), Is.False);
+
+        Call("ConfigureCamera", .72f, .81f, .24f, "Kustom");
+        Assert.That(Get<string>("CameraPreset"), Is.EqualTo("Kustom"));
+        Click("Kembali");
+        yield return Boot();
+        Assert.That(Get<string>("CameraPreset"), Is.EqualTo("Kustom"));
+        Assert.That(Get<float>("CameraZoom"), Is.EqualTo(.72f).Within(.001f));
+        Assert.That(Get<float>("CameraHeight"), Is.EqualTo(.81f).Within(.001f));
+        Assert.That(Get<float>("CameraAngle"), Is.EqualTo(.24f).Within(.001f));
+
+        Click("Pengaturan"); Click("TabKamera"); Click("Reset kamera");
+        Assert.That(Get<string>("CameraPreset"), Is.EqualTo("Standar"));
+        Assert.That(Get<float>("CameraZoom"), Is.EqualTo(.5f).Within(.001f));
+        Assert.That(Get<float>("CameraHeight"), Is.EqualTo(.5f).Within(.001f));
+        Assert.That(Get<float>("CameraAngle"), Is.EqualTo(.5f).Within(.001f));
+    }
+    [UnityTest] public IEnumerator CareerPickerImportsLegacyWithoutOverwritingOriginal()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("Latihan atlet");
+        byte[] original = System.IO.File.ReadAllBytes(CareerSlotPath);
+        Click("Impor ke slot baru");
+        Click("Latihan atlet"); Click("Kembali");
+        yield return Boot();
+        Click("Karier"); Click("Slot 3");
+        var slot = Get<object>("ActiveCareer");
+        Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.EqualTo(2));
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath), Is.EqualTo(original));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerDeletesOnlyConfirmedImportedSlot()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        byte[] original = System.IO.File.ReadAllBytes(CareerSlotPath);
+        Click("Impor ke slot baru"); Click("Latihan atlet");
+        Assert.That(((Rect)Call("UiActionRect", "Hapus slot")).width, Is.Zero, "Only the picker can delete a slot");
+        Click("Kembali"); Click("Opsi slot 3"); Click("Hapus slot");
+        var label = type.GetMethod("CareerLabel", Hidden);
+        Assert.That(label.Invoke(court, new object[] { "Konfirmasi hapus" }), Is.EqualTo("Hapus · Damar Putra"));
+        Click("Kembali"); Click("Kembali");
+        Assert.That(((Rect)Call("UiActionRect", "Slot 3")).width, Is.Positive, "Cancel must not delete");
+        Click("Opsi slot 3"); Click("Hapus slot"); Click("Konfirmasi hapus");
+        yield return Boot();
+        Click("Karier");
+        Assert.That(((Rect)Call("UiActionRect", "Slot 3")).width, Is.Zero);
+        Assert.That(System.IO.File.ReadAllBytes(CareerSlotPath), Is.EqualTo(original));
+        Click("Slot 1");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+    }
+
+    [UnityTest] public IEnumerator CareerHubStopsAtDeadlineAndResumesFromSavedDay()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabRingkasan");
+        int Day() { var c = Get<object>("ActiveCareer"); return (int)c.GetType().GetField("day").GetValue(c); }
+        Click("Lanjutkan simulasi"); Click("Hentikan");
+        yield return new WaitForSecondsRealtime(.4f);
+        Assert.That(Day(), Is.Zero, "Stop before first tick must leave the date alone");
+        Click("Lanjutkan simulasi");
+        float limit = Time.realtimeSinceStartup + 5;
+        while (Day() == 0 && Time.realtimeSinceStartup < limit) yield return null;
+        Assert.That(Day(), Is.EqualTo(1));
+        yield return Boot(); Click("Karier"); Click("Slot 3"); Click("TabRingkasan");
+        Click("Lewati pendaftaran"); Assert.That(Day(), Is.EqualTo(1));
+        Click("Lanjutkan simulasi"); limit = Time.realtimeSinceStartup + 5;
+        while (Day() == 1 && Time.realtimeSinceStartup < limit) yield return null;
+        Click("Hentikan"); Assert.That(Day(), Is.EqualTo(2));
+    }
+
+    [UnityTest] public IEnumerator CareerRegistrationLeavesDeadlineReachableAfterReload()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabKalender"); Click("Daftar Local Open");
+        yield return AdvanceSeasonTo(1);
+        yield return Boot();
+        Click("Karier"); Click("Slot 3"); Click("Konfirmasi Local Open");
+        yield return AdvanceSeasonTo(3); Click("Main laga");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerPersistsCustomSlotName()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet");
+        Assert.That(((Rect)Call("UiActionRect", "Ubah nama slot")).width, Is.Zero);
+        Click("Kembali"); Click("Opsi slot 3"); Click("Ubah nama slot");
+        type.GetField("careerSlotNameDraft", Hidden).SetValue(court, "  Musim pertama  ");
+        Click("Simpan nama");
+        yield return Boot();
+        Click("Karier");
+        var label = type.GetMethod("CareerLabel", Hidden);
+        Assert.That(label.Invoke(court, new object[] { "Slot 3" }), Is.EqualTo("Slot 3 · Musim pertama"));
+        Click("Slot 3");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSummary"));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerReopensGuidSlotWithOnlyBackup()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Tambah slot"); Click("Buat Atlet"); Click("TabAtlet"); Click("Latihan atlet");
+        string folder = System.IO.Path.Combine(DataDirectory, "careers-v2");
+        string primary = System.IO.Directory.GetFiles(folder, "*.json").Single();
+        byte[] backup = System.IO.File.ReadAllBytes(primary + ".bak");
+        System.IO.File.Delete(primary);
+        yield return Boot();
+        Click("Karier"); Click("Slot 3");
+        var slot = Get<object>("ActiveCareer");
+        Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.Zero);
+        Assert.That(System.IO.File.Exists(primary), Is.False, "Opening the slot must not write");
+        Click("TabAtlet"); Click("Latihan atlet");
+        Assert.That(System.IO.File.Exists(primary), Is.True);
+        Assert.That(System.IO.File.ReadAllBytes(primary + ".bak"), Is.EqualTo(backup));
+    }
+
+    [UnityTest] public IEnumerator CareerPickerCreatesAndReopensIndependentGuidSlots()
+    {
+        yield return Boot();
+        Click("Karier");
+        Click("Tambah slot"); Click("Buat Atlet"); Click("TabAtlet"); Click("Latihan atlet"); Click("Kembali"); Click("Kembali");
+        Click("Tambah slot"); Click("Buat Atlet");
+        var slot = Get<object>("ActiveCareer");
+        Assert.That(slot.GetType().GetField("day").GetValue(slot), Is.Zero);
+        yield return Boot();
+        Click("Karier"); Click("Slot 3");
+        slot = Get<object>("ActiveCareer");
+        var day = slot.GetType().GetField("day");
+        int thirdDay = (int)day.GetValue(slot);
+        Click("Kembali");
+        Assert.That(((Rect)Call("UiActionRect", "Slot 4")).width, Is.Zero);
+        var row = (Rect)Call("UiActionRect", "Slot 3");
+        type.GetMethod("PointerDown", Hidden).Invoke(court, new object[] { 1, row.center });
+        type.GetMethod("PointerMove", Hidden).Invoke(court, new object[] { 1, row.center - Vector2.up * 90 });
+        type.GetMethod("PointerUp", Hidden).Invoke(court, new object[] { 1 });
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSlots"), "Swipe must not open a slot");
+        Click("Slot 4");
+        Assert.That(new[] { thirdDay, (int)day.GetValue(Get<object>("ActiveCareer")) }, Is.EquivalentTo(new[] { 0, 1 }));
+        Assert.That(System.IO.File.Exists(CareerSlotPath), Is.False);
+    }
+
+    [UnityTest] public IEnumerator CareerRankingAndArchiveHaveSeparateRoutes()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("TabRingkasan");
+        Click("TabPeringkat");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerRanking"));
+        Click("Arsip");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive"));
+        Click("Kembali");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerRanking"));
+    }
+
+    [UnityTest] public IEnumerator CareerHubSeparatesNavAthleteAndNextAction()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet"); Click("TabRingkasan");
+        Rect home = (Rect)Call("UiActionRect", "TabRingkasan");
+        Rect events = (Rect)Call("UiActionRect", "TabKalender");
+        Rect athlete = (Rect)Call("UiActionRect", "TabAtlet");
+        Rect ranking = (Rect)Call("UiActionRect", "TabPeringkat");
+        Rect next = (Rect)Call("UiActionRect", "Buka kalender");
+        foreach (var rect in new[] { events, athlete, ranking }) Assert.That(rect.x, Is.EqualTo(home.x));
+        Assert.That(events.yMin, Is.GreaterThan(home.yMax));
+        Assert.That(athlete.yMin, Is.GreaterThan(events.yMax));
+        Assert.That(ranking.yMin, Is.GreaterThan(athlete.yMax));
+        Assert.That(next.xMin, Is.GreaterThan(home.xMax + 96));
+        var player = (Transform)type.GetField("player", Hidden).GetValue(court);
+        var projected = Camera.main.WorldToViewportPoint(player.position + Vector3.up);
+        Assert.That(projected.z, Is.GreaterThan(0));
+        Assert.That(projected.x, Is.InRange(.34f, .58f));
+        Click("Buka kalender");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+    }
+
+    [UnityTest] public IEnumerator CareerHaircutAndBandReachTheSameAthleteAfterReopening()
+    {
+        if (!Application.isBatchMode) yield return CaptureAt1280x720();
+        yield return Boot(); Click("Karier"); Click("Tambah slot"); Click("Ubah Penampilan");
+        Transform Head() => GameObject.Find("Player").transform.Find("AthleteVisual/Root/Hips/Spine/Spine1/Neck/Head");
+        void Look(bool parted, bool band)
+        {
+            var head = Head(); var hair = head.Find("CourtSidePart"); Assert.That(hair, Is.Not.Null, "Real haircut mesh must be bound");
+            Assert.That(hair.GetComponent<MeshRenderer>().enabled, Is.EqualTo(parted), "Cut on the visible athlete");
+            var original = GameObject.Find("Player").GetComponentsInChildren<SkinnedMeshRenderer>(true).Single(s => s.name.Contains("haircut"));
+            Assert.That(original.enabled, Is.EqualTo(!parted));
+            Assert.That(head.Find("Headband").gameObject.activeSelf, Is.EqualTo(band), "Band is a separate choice");
+        }
+        IEnumerator Frame(string name)
+        {
+            if (Application.isBatchMode) yield break;
+            yield return new WaitForEndOfFrame(); var shot = ScreenCapture.CaptureScreenshotAsTexture();
+            try { System.IO.File.WriteAllBytes(System.IO.Path.Combine(EvidenceDirectory, name + ".png"), shot.EncodeToPNG()); }
+            finally { UnityEngine.Object.Destroy(shot); }
+        }
+        void CheckPortrait()
+        {
+            var model = GameObject.Find("Player").transform.Find("AthleteVisual");
+            var pixels = new System.Collections.Generic.List<Vector2>();
+            void Project(Transform t, Mesh mesh) => pixels.AddRange(mesh.vertices.Select(v => (Vector2)Camera.main.WorldToScreenPoint(t.TransformPoint(v))));
+            var baked = new Mesh();
+            try
+            {
+                foreach (var skin in model.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s.enabled && (s.name.Contains("head2") || s.name.Contains("haircut"))))
+                { skin.BakeMesh(baked); Project(skin.transform, baked); }
+                var part = Head().Find("CourtSidePart");
+                if (part.GetComponent<MeshRenderer>().enabled) Project(part, part.GetComponent<MeshFilter>().sharedMesh);
+            }
+            finally { UnityEngine.Object.Destroy(baked); }
+            var safe = Screen.safeArea; float scale = (float)type.GetField("uiScale", Hidden).GetValue(court);
+            float top = (safe.yMax - pixels.Max(p => p.y)) / scale, chin = (safe.yMax - pixels.Min(p => p.y)) / scale;
+            Rect back = (Rect)Call("UiActionRect", "Kembali");
+            TestContext.WriteLine($"Head in preview: top={top:F1}, chin={chin:F1}, header ends at {back.yMax:F1} canvas px");
+            Assert.That(top, Is.GreaterThanOrEqualTo(back.yMax + 8), "Keep crown below header in face close-up");
+            Assert.That(chin - top, Is.GreaterThan(128), "Keep close-up large enough to compare cuts");
+            Assert.That(pixels.All(p => safe.Contains(p)), Is.True, "Entire hairstyle inside safe area");
+        }
+        Look(false, false); Click("Lihat wajah"); yield return Frame("klasik"); CheckPortrait();
+        Click("Gaya rambut"); Look(true, false); yield return Frame("belah-samping"); CheckPortrait();
+        Click("Putar"); CheckPortrait(); Click("Putar");
+        Click("Ikat kepala"); Look(true, true); Click("Gaya rambut"); Look(false, true);
+        Click("Gaya rambut"); Click("Simpan penampilan"); Click("Buat Atlet");
+        var slot = Get<object>("ActiveCareer"); var id = slot.GetType().GetField("v2Id", Hidden).GetValue(slot);
+        yield return Boot(); Click("Karier"); Click("Slot 3");
+        slot = Get<object>("ActiveCareer"); Assert.That(slot.GetType().GetField("v2Id", Hidden).GetValue(slot), Is.EqualTo(id));
+        Look(true, true);
+        Click("TabAtlet"); Click("Ubah Penampilan"); Click("Gaya rambut"); Click("Ikat kepala"); Look(false, false);
+        Click("Kembali"); Click("TabKalender"); Click("Daftar Local Open");
+        yield return AdvanceSeasonTo(1); Click("Konfirmasi Local Open"); yield return AdvanceSeasonTo(3); Click("Main laga");
+        Click("Teruskan"); Click("Teruskan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("Playing"));
+        Assert.That(type.GetField("careerMatchId", Hidden).GetValue(court).ToString(), Does.Contain("/main/QF-"));
+        Look(true, true); yield return Frame("perempat-final");
+    }
+    [UnityTest] public IEnumerator CareerFullPagesAndAppearanceSwatchesPersistAcrossScreens()
+    {
+        yield return Boot();
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+
+        Click("TabRingkasan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSummary"));
+        Click("TabAtlet"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerAthlete"));
+        Click("Latihan atlet"); Click("Latihan atlet"); Click("Latihan atlet");
+        Click("Tambah teknik");
+        Assert.That((int)Get<object>("ActiveCareer").GetType().GetField("technique").GetValue(Get<object>("ActiveCareer")), Is.GreaterThan(0));
+        Click("TabPeringkat"); Click("Arsip"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive"));
+        Click("TabKalender"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+
+        Click("Ubah Penampilan");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerAppearance"));
+        Click("Warna kulit"); Click("Gaya rambut"); Click("Ikat kepala");
+        // Direct swatch click on "Warna kaus" index 2 (Marun).
+        Rect kausRect = (Rect)Call("UiActionRect", "Warna kaus");
+        float swatchX = kausRect.xMax - 16f - (4 * 24f + 3 * 6f) + 2 * 30f + 12f;
+        var down = type.GetMethod("PointerDown", Hidden);
+        var up = type.GetMethod("PointerUp", Hidden);
+        down.Invoke(court, new object[] { 9, new Vector2(swatchX, kausRect.center.y) });
+        up.Invoke(court, new object[] { 9 });
+        Click("Lihat wajah");
+        Assert.That(Camera.main.fieldOfView, Is.LessThan(30f));
+        Click("Simpan penampilan");
+
+        Click("Open Kota"); Click("Main laga");
+        var playerVisual = GameObject.Find("Player").transform.Find("AthleteVisual");
+        var headband = playerVisual.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Headband");
+        Assert.That(headband, Is.Not.Null);
+        Assert.That(headband.gameObject.activeSelf, Is.True, "The selected headband must stay visible in match");
+
+        var career = Get<object>("ActiveCareer");
+        var look = career.GetType().GetField("appearance").GetValue(career);
+        Assert.That((int)look.GetType().GetField("faceId").GetValue(look), Is.EqualTo(1));
+        Assert.That((int)look.GetType().GetField("hairStyleId").GetValue(look), Is.EqualTo(1));
+        Assert.That((int)look.GetType().GetField("jerseyColorId").GetValue(look), Is.EqualTo(2));
+    }
+    [UnityTest] public IEnumerator SafeAreaAndNoOverlapHoldAcrossMenusAndDirectSettingSwatches()
+    {
+        yield return Boot();
+        // Verify Settings swatches work by direct click too.
+        Click("Pengaturan");
+        Rect trailRect = (Rect)Call("UiActionRect", "TrailColor");
+        float trailYellowX = trailRect.xMax - 16f - (2 * 24f + 6f) + 30f + 12f;
+        var down = type.GetMethod("PointerDown", Hidden);
+        var up = type.GetMethod("PointerUp", Hidden);
+        down.Invoke(court, new object[] { 8, new Vector2(trailYellowX, trailRect.center.y) });
+        up.Invoke(court, new object[] { 8 });
+        Assert.That((Color)type.GetField("trailTint", Hidden).GetValue(court), Is.EqualTo(Color.yellow));
+
+        // Check zero overlap and in-bounds UiActions on key menus.
+        foreach (string targetScreen in new[] { "Umum", "Kamera" })
+        {
+            if (targetScreen == "Kamera") Click("TabKamera");
+            var actions = (string[])type.GetProperty("UiActions", Hidden).GetValue(court);
+            var rects = actions.Select(a => (Rect)Call("UiActionRect", a)).Where(r => r.width > 0).ToArray();
+            for (int i = 0; i < rects.Length; i++)
+            {
+                Assert.That(rects[i].xMin, Is.GreaterThanOrEqualTo(0f));
+                Assert.That(rects[i].yMin, Is.GreaterThanOrEqualTo(0f));
+                for (int j = i + 1; j < rects.Length; j++)
+                    Assert.That(rects[i].Overlaps(rects[j]), Is.False, "Overlapping Settings buttons in " + targetScreen + ": " + actions[i] + " vs " + actions[j]);
+            }
+        }
+        Click("Kembali");
+    }
+    [UnityTest] public IEnumerator EndToEndFlowSinglesReplayCareerAvatarAndDoublesSmoke()
+    {
+        // 1. Home -> Tunggal Normal -> akhir set -> replay/hasil
+        yield return Boot();
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
+        Click("Main"); Click("Tunggal"); Click("Normal"); Click("Mulai");
+        for (int i = 0; i < 3 && Get<string>("FlowStage") != "Serving"; i++) Call("AdvanceFlow");
+        var m = Get<object>("Match"); var mt = m.GetType();
+        for (int i = 0; i < 29; i++) mt.GetMethod("AwardPoint").Invoke(m, new object[] { 0 });
+        Call("Serve", true);
+        yield return new WaitForFixedUpdate(); yield return new WaitForFixedUpdate();
+        type.GetField("serviceFlight", Hidden).SetValue(court, false);
+        float oppZ = (bool)mt.GetField("EndsSwapped").GetValue(m) ? -3f : 3f;
+        GameObject.Find("Shuttle").transform.position = new Vector3(0, .045f, oppZ);
+        type.GetField("velocity", Hidden).SetValue(court, Vector3.down);
+        LogAssert.Expect(LogType.Log, new System.Text.RegularExpressions.Regex(@"\[collision\] ground.*"));
+        LogAssert.Expect(LogType.Log, "[scoring] point winner=0");
+        type.GetMethod("FixedUpdate", Hidden).Invoke(court, null);
+        // Hold final set score during closing replay, then Lewati -> Result.
+        type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+        Assert.That((bool)type.GetField("replaying", Hidden).GetValue(court), Is.True);
+        Click("Lewati");
+        Assert.That(Get<string>("FlowStage"), Is.EqualTo("MatchEnd"));
+        Assert.That((string[])type.GetProperty("UiActions", Hidden).GetValue(court), Does.Contain("Main lagi").And.Contain("Menu"));
+        Click("Menu");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("Home"));
+
+        // 2. Career -> ubah avatar -> main laga Career -> kembali ke kalender -> tutup/buka slot
+        Click("Karier"); Click("Slot 1"); Click("Buat Atlet");
+        Click("TabRingkasan"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerSummary"));
+        Click("TabAtlet"); Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerAthlete"));
+        Click("Ubah Penampilan");
+        Click("Warna kulit"); Click("Gaya rambut"); Click("Ikat kepala"); Click("Warna kaus"); Click("Simpan penampilan");
+        Click("TabKalender"); Click("Open Kota"); Click("Main laga");
+        for (int i = 0; i < 3 && Get<string>("FlowStage") != "Serving"; i++) Call("AdvanceFlow");
+        var cm = Get<object>("Match"); var cmt = cm.GetType();
+        for (int i = 0; i < 29; i++) cmt.GetMethod("AwardPoint").Invoke(cm, new object[] { 0 });
+        Call("Serve", true);
+        yield return new WaitForFixedUpdate(); yield return new WaitForFixedUpdate();
+        type.GetField("serviceFlight", Hidden).SetValue(court, false);
+        float cOppZ = (bool)cmt.GetField("EndsSwapped").GetValue(cm) ? -3f : 3f;
+        GameObject.Find("Shuttle").transform.position = new Vector3(0, .045f, cOppZ);
+        type.GetField("velocity", Hidden).SetValue(court, Vector3.down);
+        LogAssert.Expect(LogType.Log, new System.Text.RegularExpressions.Regex(@"\[collision\] ground.*"));
+        LogAssert.Expect(LogType.Log, "[scoring] point winner=0");
+        type.GetMethod("FixedUpdate", Hidden).Invoke(court, null);
+        type.GetMethod("ContinuePoint", Hidden).Invoke(court, new object[] { 3f });
+        if ((bool)type.GetField("replaying", Hidden).GetValue(court)) Click("Lewati");
+        yield return null;
+        Assert.That((bool)type.GetField("careerResultSaved", Hidden).GetValue(court), Is.True);
+        Click("Ke kalender");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerCalendar"));
+        Click("TabPeringkat"); Click("Arsip");
+        Assert.That(Get<string>("ScreenName"), Is.EqualTo("CareerArchive"));
+        yield return Boot();
+        Click("Karier"); Click("Slot 1");
+        var career = Get<object>("ActiveCareer");
+        Assert.That(((System.Collections.IList)career.GetType().GetField("history").GetValue(career)).Count, Is.EqualTo(1));
+        Assert.That((int)career.GetType().GetField("round").GetValue(career), Is.EqualTo(1));
+        var look = career.GetType().GetField("appearance").GetValue(career);
+        Assert.That((int)look.GetType().GetField("faceId").GetValue(look), Is.EqualTo(1));
+        Assert.That((int)look.GetType().GetField("hairStyleId").GetValue(look), Is.EqualTo(1));
+
+        // 3. Smoke test Exhibition Ganda
+        Click("Kembali"); Click("Kembali");
+        Click("Main"); Click("Ganda"); Click("Mulai");
+        Assert.That(Get<bool>("DoublesMode"), Is.True);
+        Assert.That(GameObject.Find("Partner"), Is.Not.Null);
+        Assert.That(GameObject.Find("OpponentPartner"), Is.Not.Null);
     }
 }

@@ -1,4 +1,8 @@
-## Scope aktif D-062 — overhaul badminton stylized
+## Target aktif R3 — [D-066](05_DECISION_REGISTER.md)
+
+Ikuti [runbook R3](../.hermes/plans/2026-11-30_JustSmash_R3_Runbook_Eksekusi.md) dan spesifikasi yang ditautkan di sana. Catatan revisi sebelumnya di bawah adalah riwayat bila bertentangan; bukan hasil R3.
+
+## Scope historis D-062 — overhaul badminton stylized
 
 Eksekusi35task plan `.hermes/plans/2026-11-22_gameplay-visual-character-overhaul.md` disetujui. Prioritas karakter natural, footwork/kontak dan lima pukulan sebelum dekorasi; arena indoor tanpa penonton. Evaluasi aset gratis/legal, integrasi hanya setelah mesh/rig/motion lolos. D-050 stamina, D-052 PC-only/no-native-input, Official15, immediate contact/finite reach tetap; career/customization/multiplayer bukan scope. Result memuat pemenang, total game dan skor tiap game; save lama menampilkan data tidak tersedia bila tidak bisa dibuktikan. Bukti per-task di TESTING; approval eksekusi bukan acceptance keseluruhan.
 

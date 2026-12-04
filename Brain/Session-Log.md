@@ -5,6 +5,150 @@ updated: 2026-11-23
 
 # Session Log
 
+## R3: seleksi nasional dan hasil kualifikasi | 1 Desember 2026
+
+Slot baru menyimpan undian 9 Januari hanya sesudah save sukses. Di Editor PC, buka ulang lalu mainkan kualifikasi 11 Januari melawan lawan yang tersimpan; kekalahan dari match point menambah 6 SP tanpa hadiah atau poin penempatan. EditMode 6/6 dan PlayMode 2/2 pada input identik. Rujukan XML di [[TESTING]]. Langkah berikut: jalur menang sampai 16 besar, di [[SESSION_HANDOFF]]. Belum build APK.
+
+## R3: perempat final Januari 2028 pada slot yang sama
+
+Kalender tahun kedua tersimpan sebelum pendaftaran dibuka. Di Editor, slot menerima pendaftaran 20 Desember, menyimpan lawan setelah konfirmasi 1 Januari, lalu mencatat hasil perempat final 3 Januari lewat court. Setup dipercepat; penutup laga dari match point. Lulus 11/11 EditMode dan 3/3 PlayMode. Jadwal Olimpiade/Thomas belum membuktikan event bisa dimainkan. Seleksi National masih terbuka. Rujukan XML dan pemeriksaan rute Kredit di [[TESTING]]; lanjutan kerja di [[SESSION_HANDOFF]].
+
+## R3: atlet baru boleh memilih jalur kualifikasi nasional
+
+Slot musiman bisa langsung meminta tempat pada 4 Januari 2027. Tanggal daftar bertahan setelah Boot; pada 9 Januari atlet belum punya lawan, gelar atau poin gratis. Uji lokal lulus 10/10 EditMode dan 5/5 PlayMode. Dua tes seleksi terpisah masih gagal di domain dan tombol penerbitan bagan. Bukti dan langkah berikutnya di [[SESSION_HANDOFF]] dan [[TESTING]].
+
+## R3: pendaftaran nasional bertahan setelah membuka ulang slot
+
+Finalis Local tanpa gelar mendaftar National Circuit pada 9 Januari 2027. Permintaan terlihat lagi lewat filter Terdaftar, dan bisa ditarik tanpa kehilangan lisensi. Uji Unity lokal: 22/22 EditMode dan 9/9 PlayMode. Bukti, frame, dan batas fitur di [[SESSION_HANDOFF]]. Berikutnya: seleksi di tenggat dan laga qualifying; saat ini tidak ada jaminan tempat di bagan.
+
+## R3: klasemen Local Open setelah publikasi Senin
+
+Sabtu, finalis menerima 60 poin hasil. Senin 11 Januari 2027, Peringkat menampilkan #2 dari bagan Local Open, menggantikan #63 dari ambang tetap. Rincian dan halaman terakhir Top 10 terbaca pada Game View 640×320. XML: 13/13 EditMode dan 9/9 PlayMode terarah; lokasi di [[SESSION_HANDOFF]]. Jalur masuk National Circuit belum tersambung.
+
+## R3: finalis Local Open menyimpan lisensi
+
+Lisensi muncul pada hasil semifinal yang sudah tersimpan. Kalah final tidak mencabutnya; setelah slot dibuka ulang, Peringkat menunjukkan “Lisensi kualifikasi nasional · Finalis Local Open”. Uji domain mencakup poin kedaluwarsa, hasil final menang/kalah dan callback ganda. 11/11 EditMode dan 7/7 PlayMode terarah; XML dan frame di [[SESSION_HANDOFF]]. Lisensi belum sama dengan pendaftaran National Circuit.
+
+## R3: servis dan reli memakai tombol yang terlihat
+
+Servis berubah menjadi Lompat di petak yang sama. Joystick bisa tetap ditahan saat memukul. Sentuhan kedua tidak menggandakan pukulan; Jeda membatalkan sentuhan lama. Editor dari Boot: 19/19 PlayMode terarah, termasuk regresi Turnamen dan simpan/keluar Career. Frame reli, gambar teks besar dan lokasi XML ada di [[SESSION_HANDOFF]]. Pada 320 dp dengan teks 130%, sebagian garis tertutup. Jersey dan celana pendek belum terpasang.
+
+## R3: potongan rambut sampai ke perempat final
+
+Buat Atlet sekarang memisahkan rambut, ikat kepala dan warna kulit. Setelah slot dibuka ulang, penampilan yang disimpan tetap dipakai di Local Open. Preview wajah bebas dari tombol Kembali; lengan bebas dan tumit bergerak berbeda setelah lob, drop dan smash. Uji PlayMode terarah 10/10 dari root. Outfit pertandingan masih memakai celana panjang. Frame dan XML: [[SESSION_HANDOFF]].
+
+## R3: Career Local Open terekam dari Game View
+
+Rekaman 78,644 detik dengan audio game dan 19 pengembalian dari pemain otomatis tersimpan di `evidence/r3/r3-20261130-153621/career-rally-checkpoint/`. Undian dari slot dan perempat final terlihat; pakaian serta kontrol rally masih versi sebelum integrasi atlet/HUD. Hash media dan batas pemeriksaan ada di [[SESSION_HANDOFF]].
+
+## R3: undian yang bisa dibuka dari slot
+
+Turnamen menampilkan jadwal dan pasangan tersimpan. Back mempertahankan filter dan halaman. Jika penyimpanan perempat final gagal, Jeda menyediakan Ulangi simpan & keluar tanpa menghilangkan skor. Bukti PlayMode: `tournament-browser-integrated/` 7/7, `career-pause-exit-green/` 5/5, `presentation-model-green/` 8/8. [[SESSION_HANDOFF]] mencatat batas hasil ini.
+
+## R3: pemilih slot dan lanjut pertandingan
+
+Home melanjutkan pertandingan Career atau ganda tersimpan dari skor dan giliran servis yang sama. Administrasi slot pindah ke Opsi. Enam pemeriksaan lulus di `evidence/r3/r3-20261130-153621/picker-options-green/`. Papan skor juga sudah melewati ambang 48 px di `board-perspective/`. [[SESSION_HANDOFF]] memisahkan bukti ini dari pekerjaan Career dunia dan APK.
+
+## Eksekusi R3: arena dan jangkauan
+
+[[SESSION_HANDOFF]] memuat checkpoint `r3-20261130-153621`, bukti gambar dua ujung lapangan dan cacat ukuran papan yang masih terbuka. Tidak ada build atau tes HP pada checkpoint ini.
+
+## R2 — Regresi tenggat, cadangan slot, dan ulang simpan
+
+Sebelum perbaikan, 4 kasus gagal di `evidence/r2/review-fix-red-1796018152/`: latihan dan pendaftaran melewati tenggat, ID utama salah menghalangi pemulihan cadangan, dan pesan gagal tetap terlihat setelah ulang simpan. Sesudah perbaikan, `evidence/r2/review-fix-green-1796018282/` mencatat 12/12 EditMode dan 28/28 PlayMode lulus, termasuk keputusan di Beranda setelah buka ulang slot terdaftar. Ini uji terarah di Editor, bukan suite penuh atau build Android.
+
+## R2 — Simulasi dari Beranda Career
+
+Slot bermusim sekarang bisa maju dari Beranda, berhenti sebelum tick pertama, menahan tanggal di deadline pembuka, lalu melewati pendaftaran setelah scene/slot dibuka ulang. Uji pointer melalui UI: `evidence/r2/hub-simulation-red/results.xml` gagal karena tombol belum ada; `evidence/r2/hub-simulation-green/results.xml` 23/23 PlayMode Career lulus. Tick masih menulis sinkron; stop saat I/O, pendaftaran, penerimaan visual, dan APK belum terbukti.
+
+## R2 — Autosave Exhibition saat aplikasi dijeda
+
+Pesan gagal simpan kini terikat ke laga aktif, bukan hanya halaman. Pada `evidence/r2/exhibition-autosave-red/results.xml` Pause menghilangkan pesan. Pada `evidence/r2/exhibition-autosave-green/results.xml`, 2/2 PlayMode lulus: Exhibition menunjukkan kegagalan, simpan ulang berhasil sesudah hambatan dilepas, dan alur retry hasil akhir Career tetap lulus. Lifecycle dipanggil dari Editor, bukan HP. APK belum dibangun.
+
+## R2 — Respons kontak dan isolasi pengujian
+
+Pada pukulan tunggal yang sudah sah, pemain dan AI memakai penyimpangan target dari geometri kontak. Servis tidak berubah. Dua fixture arah lapangan gagal sebelum implementasi (`evidence/r2/contact-response-red/results.xml`), lalu 2/2 lulus (`contact-response-green/results.xml`). `evidence/r2/contact-host-integration/results.xml`: 3/3 PlayMode lulus: timing mengubah lintasan pukulan pemain, boot membaca preferensi saat backup terkunci, dan fixture bersarang tidak mengubah data fixture induk. Ini belum bukti kalibrasi lawan Career, implementasi tujuh subskill, suite penuh, kualitas visual, atau APK baru.
+
+## R2 — Lewati batas pendaftaran
+
+`evidence/r2/deadline-skip-green/results.xml`: 8/8 EditMode PASS. `SkipV2Deadline` menolak ID edisi yang salah. Melewati deadline pembuka menyimpan keputusan tanpa mendaftar atau mengubah tanggal; setelah reload, tick berikut bisa mencapai 6 Januari. Belum ada aksi daftar atau panel simulasi.
+
+## R2 — Checkpoint tanggal pertama
+
+`R2_T01` parsial. `AdvanceV2Day` menyimpan kandidat satu hari ke slot sebelum mengembalikannya. `evidence/r2/day-red/results.xml`: operasi belum tersedia; `evidence/r2/day-green/results.xml`: 8/8 EditMode PASS. Slot baru mencapai 5 Januari 2027, menyimpan ID deadline pembuka, dan menolak tick berikut setelah reload. Snapshot lama di pemanggil tetap di 4 Januari. Belum ada aksi menyelesaikan deadline, siklus fase/NPC, atau panel Stop/Resume.
+
+## R2 — Edisi musim disimpan per slot baru
+
+`evidence/r2/editions-red/results.xml`: slot baru belum menyimpan kalender. `evidence/r2/editions-green/results.xml`: 7/7 EditMode PASS. Slot v2 baru menyimpan 38 edisi musim 2027, termasuk ordinal pembuka 3 (7 Januari), deadline 1 (5 Januari), versi ruleset, Official15 dan seed per edisi. Latihan, simpan dan baca ulang mempertahankan semua edisi. Slot lama tidak diberi tanggal absolut. UI kalender, feeder, Classic21 dan simulasi tanggal belum terhubung.
+
+## R2 — Template kalender musim
+
+`R2_C04` parsial. `Assets/Scripts/CareerCalendar.cs` membuat 35 event Tour, Finals dan blok major; event bentrok digeser tanpa mengambil tanggal mulai yang sudah dicadangkan. `evidence/r2/calendar-red/results.xml`: empat fixture gagal karena kalender belum ada. `evidence/r2/calendar-green/results.xml`: 7/7 EditMode lulus, termasuk 2027/2028/2029/2032 dan pembuka 7 Januari dengan deadline 5 Januari. Data ini template game, belum terhubung ke slot aktif, UI, feeder, aturan edisi terkunci atau simulasi tanggal. APK belum dibangun.
+
+## R2 — Konfirmasi hapus slot v2
+
+`evidence/r2/delete-green/results.xml`: 22/22 PlayMode Career PASS. Tes membatalkan penghapusan, lalu mengonfirmasi nama atlet; salinan impor tidak muncul setelah restart, sumber numerik tetap identik. Penghapusan logis memakai penanda persisten agar `.bak` dan arsip impor tidak memunculkan slot lagi. File fisik tetap di disk. APK belum dibangun.
+
+## R2 — Nama slot v2
+
+`evidence/r2/slot-name-red/results.xml`: aksi Ubah nama slot belum tersedia. `evidence/r2/slot-name-green/results.xml`: 21/21 PlayMode Career PASS. Nama slot v2 divalidasi, disimpan tanpa mengubah nama atlet, dan tetap tampil di pemilih setelah boot ulang. Tes mengisi draft secara sintetis; keyboard Android belum diuji. Hapus dengan konfirmasi dan APK belum selesai.
+
+## R2 — Scroll pemilih slot
+
+Tombol halaman diganti daftar tiga baris yang bergeser saat swipe, dengan tombol Tambah slot tetap. `evidence/r2/slot-scroll-red/results.xml`: swipe belum membuka akses ke slot keempat. `evidence/r2/slot-scroll-green/results.xml`: 20/20 PlayMode Career PASS; swipe tidak memicu klik, slot keempat bisa dibuka dan progres kedua slot tetap terpisah. Input sintetis Unity, bukan pengujian layar sentuh Android. Ubah nama, hapus dengan konfirmasi, dan APK belum selesai.
+
+## R2 — Slot cadangan muncul di pemilih
+
+`evidence/r2/backup-picker-red/results.xml`: slot GUID hilang dari daftar ketika hanya `.bak` tersisa. `evidence/r2/backup-picker-green/results.xml`: 20/20 PlayMode Career PASS. Slot muncul setelah boot ulang, membuka cadangan tidak menulis file utama, dan latihan membuat file utama baru tanpa mengubah byte `.bak`. APK belum dibangun.
+
+## R2 — Pemulihan `.bak` slot v2
+
+`evidence/r2/v2-backup-red/results.xml`: primary v2 dengan hari tidak valid gagal dibuka meski cadangan sehat tersedia. `evidence/r2/v2-backup-green/results.xml`: 3/3 EditMode PASS. Store memuat `.bak`, menyimpan progres baru tanpa mengubah byte cadangan, dan menolak writer dari revisi primary yang korup. Fixture terisolasi; tidak membuktikan penyebab lock intermiten, keterlihatan slot yang hanya memiliki `.bak` di UI, atau build APK.
+
+## R2 — Isolasi arsip impor korup
+
+`evidence/r2/import-isolation-red/results.xml`: satu arsip impor tidak valid menggagalkan daftar slot. `evidence/r2/import-isolation-green/results.xml`: 3/3 EditMode PASS. Arsip yang tidak terbaca dilewati dan dicatat di log Unity tanpa ditimpa; slot sehat tetap terdaftar dan bisa dimuat. Recovery `.bak` v2 dan build APK belum dilakukan.
+
+## R2 — Impor slot numerik dari UI
+
+`evidence/r2/picker-import-red/results.xml`: aksi impor belum tersedia. `evidence/r2/picker-import-green/results.xml`: 19/19 PlayMode Career PASS. Impor eksplisit dari Turnamen membuka salinan v2; setelah latihan dan boot ulang slot tambahan memuat hari 2, sementara byte sumber numerik tetap utuh. Daftar menggabungkan ID impor dan ID file edit tanpa duplikat. Scroll final, rename/hapus, isolasi arsip impor korup dan APK belum selesai.
+
+## R2 — Pemilih slot v2
+
+`picker-red`: menu belum punya Tambah slot. `evidence/r2/picker-green/results.xml`: 18/18 PlayMode Career PASS. UI bisa membuat beberapa slot GUID, melatih salah satu, boot ulang, dan membuka keduanya lewat pemilih tanpa menulis slot numerik. Daftar tambahan memakai halaman sementara; scroll, rename/hapus, dan akses slot impor dari UI belum selesai. APK belum dibangun.
+
+## R2 — Pemulihan hasil staged v2
+
+`evidence/r2/v2-pending-red/results.xml`: staging slot GUID salah menuju slot numerik. Staging sekarang memakai GUID; reload mengembalikan snapshot sampai commit, kemudian hanya satu hasil masuk arsip. `evidence/r2/v2-pending-green3/results.xml`: 17/17 PlayMode Career PASS. Dua percobaan antara keduanya menemukan fixture state kontradiktif dan perbedaan null/string kosong; keduanya diperbaiki pada fixture. Belum terhubung ke pemilih slot UI, belum uji pemulihan `.bak` v2 atau APK.
+
+## R2 — Hasil laga pending dari slot impor
+
+`evidence/r2/legacy-receipt/results.xml`: 3/3 EditMode PASS. Fixture final lama memakai Official15 (15–9, 15–11), menyimpan hasil lewat v2, load ulang, lalu mengirim receipt yang sama lagi. Arsip tetap satu hasil vs Tavi Daren, satu gelar, hadiah 800 dan tidak ada laga pending. Byte sumber lama tetap utuh. Bukti domain/store saja, bukan alur bermain dari UI atau restore snapshot staged `.pending`.
+
+## R2 — Slot impor bisa diedit lewat store v2
+
+`LoadV2` memakai salinan impor sebagai sumber awal; `SaveV2` menulis perubahan ke file GUID terpisah. `evidence/r2/import-edit-red/results.xml` gagal karena ID impor belum bisa dibuka lewat v2; `evidence/r2/import-edit-green/results.xml`: 3/3 EditMode PASS. Slot dari `.bak` naik hari 13 ke 14 setelah latihan dan buka ulang; slot lain tetap di hari 12 dengan ID laga lama, dan byte kedua sumber lama tidak berubah. UI pemilih slot dan penyelesaian hasil laga pending belum diuji.
+
+## R2 — Empat slot v2 tersimpan
+
+`R2_C01` masih parsial. `CreateV2`, `LoadV2`, dan `SaveV2` menyimpan slot baru per GUID. `evidence/r2/slot-four-red/results.xml`: API create belum ada. `evidence/r2/slot-four-green/results.xml`: 3/3 EditMode PASS; fixture membuat empat slot, melatih slot keempat, membuka ulang tanpa mengubah slot pertama, dan menolak penulis dengan revisi lama. Save numerik aktif tidak disentuh. Impor lama masih berupa arsip terpisah; belum bisa diedit lewat alur v2 atau dipilih lewat UI. Recovery `.bak` untuk slot v2 belum diuji.
+
+## R2 — Fondasi impor slot lama
+
+`R2_C01` parsial. `CareerStore.ImportLegacy` menyalin slot numerik ke arsip v2 ber-ID GUID tanpa mengganti file save asli. `LoadImported` mempertahankan hari relatif, ID laga pending, dan nama lawan lama. `evidence/r2/slot-import-red/results.xml`: API impor belum ada; `evidence/r2/slot-import-green/results.xml`: 1/1 EditMode PASS, termasuk dua atlet bernama sama, fallback `.bak`, dan impor ulang dengan ID sama. Fixture sintetis terisolasi; save pemain tidak diimpor. Slot v2 editable, slot keempat, integrasi UI dan penyelesaian pending lama belum terbukti.
+
+## R2 — Peringkat dan Arsip
+
+Peringkat punya tab sendiri dan menampilkan peringkat/poin Kota, Nasional dan Dunia dari model lama. Arsip tetap tersedia dari Peringkat dan Turnamen. `evidence/r2/ranking-red/results.xml`: tab Peringkat tidak ditemukan. `evidence/r2/ranking-green/results.xml`: 16/16 PlayMode Career PASS, termasuk jalur Peringkat → Arsip → kembali ke Peringkat. Ini belum menerapkan ranking global R2, expiry atau daftar kontributor.
+
+## R2 — Susunan awal Beranda Career
+
+Navigasi vertikal kiri, atlet dari slot aktif di tengah, tujuan dan aksi di panel kanan, dengan palet dan font lama. `evidence/r2/career-layout-red/results.xml`: posisi X tab kedua 212 vs 44 yang diharapkan. `evidence/r2/career-layout-green/results.xml`: 15/15 PlayMode Career PASS, termasuk proyeksi atlet dan klik Turnamen. Peringkat penuh, simulasi tanggal, penilaian screenshot berbagai rasio dan APK belum selesai.
+
+## R2 — Arena Latihan dan Exhibition
+
+`R2_G05` parsial. Baseline `evidence/r2/arena-red2/results.xml` membuktikan tribun sisi bocor ke Latihan. Setelah pemisahan, `arena-pause-red` menunjukkan prop pertandingan muncul saat pause Latihan. `evidence/r2/arena-pause-green/results.xml`: 2/2 PlayMode PASS; Latihan dan jedanya mempertahankan tribun jauh, Exhibition memulihkan tribun sisi, wasit, papan, dan tas tanpa collider. Belum ada penilaian visual, uji arena lewat Career, perubahan susunan UI Career, atau APK.
+
 ## D-063 — replay capture boundary verified (2026-11-23 19:55)
 
 Test-only MobileMatchTests capture now starts game PCM at actual first recorded frame and stops after actual final frame,not before ffmpeg launch/after unrelated frame delay. Runtime audio unchanged. wave4-replay-av-boundary1:1/1UnityPASS,12controlled scenarios,1683frames56.031s;PCM56.0426667s,AVduration11.67ms vs87.67ms prior. Strict live34.52ms,packet16.24ms,decode/count/PTS/DTS PASS. No trim/retime/padding. Source/protected unchanged during run;only MobileMatchTests differs since26focused current-runtime checks.

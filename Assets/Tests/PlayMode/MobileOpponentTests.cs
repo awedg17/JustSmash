@@ -406,6 +406,72 @@ public class MobileOpponentTests : PreferenceFixture
             }
         }
     }
+    [UnityTest] public IEnumerator IncomingTimingChangesAllThreeDoublesReturnsOnBothEnds()
+    {
+        yield return Boot(); Call("ConfigureDiscipline", true);
+        foreach (int id in new[] { 1, 2, 3 }) foreach (bool swapped in new[] { false, true })
+        foreach (float contactX in new[] { -.25f, .35f })
+        {
+            Vector3[] flights = new Vector3[3]; var choices = new string[3]; var rng = new uint[3];
+            for (int timing = -1; timing <= 1; timing++)
+            {
+                Call("ConfigureOpponent", "Normal", 71); Call("StartMatch");
+                var match = type.GetProperty("Match").GetValue(court);
+                match.GetType().GetField("EndsSwapped").SetValue(match, swapped); Call("NextPoint");
+                Set("flowStage", null); Call("Serve", true); int side = id % 2;
+                Set("lastPlayer", 1 - side); Set("lastHitter", 1 - side); Set("serviceFlight", false);
+                Set(side == 0 ? "nearOwner" : "farOwner", id);
+                Set("teamObserved", type.GetField(side == 0 ? "aiContactAt" : "swingAt", Hidden).GetValue(court));
+                var root = (Transform)type.GetMethod("Actor", Hidden).Invoke(court, new object[] { id });
+                var targets = (Vector3[])type.GetField("teamTargets", Hidden).GetValue(court); targets[id] = root.position;
+                var think = (double[])type.GetField("teamThink", Hidden).GetValue(court);
+                var refresh = (double[])type.GetField("teamRefresh", Hidden).GetValue(court);
+                for (int n = 1; n < 4; n++) { think[n] = 0; refresh[n] = double.MaxValue; }
+                var shuttle = GameObject.Find("Shuttle").transform; shuttle.position = root.TransformPoint(new Vector3(contactX, 1f, .19f));
+                var incoming = Vector3.down + root.right * (4 * Mathf.Sign(contactX) * timing); Set("velocity", incoming);
+                type.GetMethod("UpdateDoubles", Hidden).Invoke(court, null);
+                Assert.That((int)type.GetField("lastPlayer", Hidden).GetValue(court), Is.EqualTo(id), "Legal contact must commit on this tick");
+                flights[timing + 1] = (Vector3)type.GetProperty("ShuttleVelocity").GetValue(court);
+                choices[timing + 1] = (string)type.GetField(id == 1 ? "opponentStroke" : id == 2 ? "partnerStroke" : "secondStroke", Hidden).GetValue(court);
+                rng[timing + 1] = (uint)type.GetField("opponentRandom", Hidden).GetValue(court);
+            }
+            Assert.That(choices.Distinct().Count(), Is.EqualTo(1)); Assert.That(rng.Distinct().Count(), Is.EqualTo(1));
+            float forward = (swapped ? -1 : 1) * (id % 2 == 0 ? 1 : -1);
+            Assert.That((flights[0].z - flights[1].z) * forward, Is.GreaterThan(.01f), "Early/ideal used the same launch: actor " + id);
+            Assert.That((flights[2].z - flights[1].z) * forward, Is.LessThan(-.01f), "Late/ideal used the same launch: actor " + id);
+        }
+    }
+
+    [UnityTest] public IEnumerator BaselineReachMatrixIsOwnedByGameplayRoot()
+    {
+        yield return Boot(); Call("ConfigureDiscipline", true); Call("StartMatch");
+        var actor = (Transform)type.GetMethod("Actor", Hidden).Invoke(court, new object[] { 0 });
+        var rig = actor.Find("AthleteVisual"); var upper = rig.Find("Root/Hips/Spine/Spine1/RightShoulder/RightArm");
+        var forearm = upper.Find("RightForeArm"); var hand = forearm.Find("RightHand");
+        var oldLength = Vector3.Distance(upper.position, forearm.position) + Vector3.Distance(forearm.position, hand.position);
+        TestContext.WriteLine("Baseline arm metres: " + oldLength.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        var envelope = Type.GetType("JustSmash.HitEnvelope, Assembly-CSharp");
+        Assert.That(envelope, Is.Not.Null, "A character mesh currently owns a gameplay decision");
+        var reason = envelope.GetMethod("Failure", BindingFlags.Public | BindingFlags.Static);
+        Assert.That(reason, Is.Not.Null);
+        foreach (int id in new[] { 0, 1, 2, 3 }) foreach (bool swapped in new[] { false, true })
+        {
+            var match = type.GetProperty("Match").GetValue(court); match.GetType().GetField("EndsSwapped").SetValue(match, swapped); Call("NextPoint");
+            var root = (Transform)type.GetMethod("Actor", Hidden).Invoke(court, new object[] { id });
+            foreach (string shot in new[] { "Smash", "Clear", "Drop", "Net", "Lift" })
+            foreach (float x in new[] { -.7f, -.3f, .3f, .85f }) foreach (float z in new[] { -.25f, .4f })
+            foreach (float y in new[] { .22f, .5f, 1f, 1.46f, 1.89f, 2.1f, 2.85f })
+            {
+                var q = new Vector3(x, y, z); var p = root.TransformPoint(q); bool high = shot != "Net" && shot != "Lift";
+                float sx = x < -.1f ? Mathf.Lerp(.183f, -.05f, Mathf.Clamp01((-x - .1f) / .45f)) : .183f;
+                float sz = z < 0 ? Mathf.Lerp(-.018f, -.05f, Mathf.Clamp01(-z / .45f)) : -.018f;
+                bool legal = y >= (high ? 1.45f : .25f) && y <= (high ? 2.8f : 1.9f) &&
+                    Vector3.Distance(p, root.TransformPoint(new Vector3(sx, high ? 1.46f : 1.34f, sz))) < oldLength + .38f - .012f;
+                Assert.That((string)reason.Invoke(null, new object[] { root, p, shot }) == "", Is.EqualTo(legal), $"{id} {swapped} {shot} {q}");
+            }
+        }
+    }
+
     [UnityTest] public IEnumerator UnreachableDoublesCandidateDoesNotConsumeShotRandomness()
     {
         yield return Boot(); Call("ConfigureDiscipline", true); Call("ConfigureOpponent", "Easy", 71);
